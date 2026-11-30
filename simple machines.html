@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V10</title>
+<title>簡單機械實驗台V11</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -1681,6 +1681,7 @@ const Phys = (function () {
  */
 const KGW = 9.8;
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const SPRING_K = 9.8 / 0.04;   // 彈簧秤預設：每 1 kgw 伸長 4 cm（245 N/m）
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const deep = o => JSON.parse(JSON.stringify(o));
 const fmt = (v, d = 2) => (v == null || !isFinite(v)) ? '—' : String(parseFloat((Math.abs(v) < Math.pow(10, -d) / 2 ? 0 : v).toFixed(d)));
@@ -2197,7 +2198,7 @@ const SCENES = [
     build() {
       const m = newModel();
       const bl = addPart(m, 'block', 0.80, 0.0508, { m: 2 });
-      m.scales.push({ id: uid(m, 's'), hook: { part: bl.id, lx: 0, ly: 0.05 }, hand: [0.80, 0.25], L0: 0.15, k: 300 });
+      m.scales.push({ id: uid(m, 's'), hook: { part: bl.id, lx: 0, ly: 0.05 }, hand: [0.80, 0.25], L0: 0.15, k: SPRING_K });
       return m;
     } },
   { id: 'scalelever', icon: '🧷', name: '用彈簧秤讓槓桿平衡', tag: '抗力點在中間',
@@ -2210,7 +2211,7 @@ const SCENES = [
       m.pins.push({ id: uid(m, 'j'), a: pl.id, la: [-0.5, 0], b: pv.id, lb: [0, 0] });
       const bl = addPart(m, 'block', 0.80, 0.36, { m: 2 });
       m.ropes.push({ id: uid(m, 'r'), a: { part: pl.id, lx: 0, ly: 0 }, via: [], b: { part: bl.id, lx: 0, ly: 0.05 } });
-      m.scales.push({ id: uid(m, 's'), hook: { part: pl.id, lx: 0.5, ly: 0 }, hand: [1.30, 0.70], L0: 0.15, k: 300 });
+      m.scales.push({ id: uid(m, 's'), hook: { part: pl.id, lx: 0.5, ly: 0 }, hand: [1.30, 0.70], L0: 0.15, k: SPRING_K });
       return m;
     } },
   { id: 'blank', icon: '🧩', name: '空白工作台', tag: '自己組裝',
@@ -2813,7 +2814,7 @@ function onUp(e) {
   if (g.type === 'drawScale') {
     const b = app.preview.b; app.preview = null;
     if (Math.hypot(b[0] - g.a[0], b[1] - g.a[1]) < 0.03) { toast('往外拖遠一點：放開的地方是手拉的位置'); return; }
-    const s = { id: uid(m, 's'), hook: { part: g.part, lx: g.l[0], ly: g.l[1] }, hand: b, L0: 0.15, k: 300 };
+    const s = { id: uid(m, 's'), hook: { part: g.part, lx: g.l[0], ly: g.l[1] }, hand: b, L0: 0.15, k: SPRING_K };
     m.scales.push(s); app.sel = { kind: 'scale', id: s.id }; setTool('select'); commit(); renderPanel(); toast('按 ▶ 播放後，拖曳彈簧秤的橘色手把慢慢拉'); return;
   }
   if (g.type === 'scaleHook') {
@@ -3457,8 +3458,15 @@ function renderSel() {
         const row = el('div', 'numrow'); row.append(inp, num, el('span', 'unit', '°')); w.append(lab, row); box.appendChild(w);
         box.appendChild(el('p', 'note', '角度從水平往右算起：0° 向右、90° 向上、180° 向左。手把會繞著掛勾轉到這個方向。'));
       } }
-    box.appendChild(seg('彈簧', [[100, '軟'], [300, '中'], [1000, '硬']], () => sc.k, v => sc.k = v));
-    box.appendChild(el('p', 'note', `每 1 kgw 伸長 ${fmt(9.8 / sc.k * 100, 1)} cm。播放時拖曳橘色手把慢慢移動，彈簧被拉長；物體停下時，讀數就是剛好平衡的拉力（手最快每秒 25 cm）。編輯時拖曳掛勾可以改勾到別的物體。`));
+    { // 彈簧軟硬：每 1 kgw 伸長幾公分（可直接輸入）
+      const per = () => 9.8 / sc.k * 100, w = el('div', 'ctl'), lab = el('div', 'lab', '<span>彈簧：每 1 kgw 伸長</span>'), num = el('input', 'num');
+      num.type = 'number'; num.min = 0.5; num.max = 20; num.step = 0.5; num.value = +per().toFixed(2);
+      num.onchange = () => { const v = clamp(+num.value || 4, 0.5, 20); stopWorldIfAny(); sc.k = 9.8 / (v / 100); commit(); renderPanel(); };
+      const row = el('div', 'numrow'), g = el('div', 'seg2');
+      [[8, '軟 8 cm'], [4, '中 4 cm'], [2, '硬 2 cm']].forEach(([v, n]) => { const b = el('button', null, n); b.type = 'button'; b.setAttribute('aria-pressed', String(Math.abs(per() - v) < 0.01)); b.onclick = () => { stopWorldIfAny(); sc.k = 9.8 / (v / 100); commit(); renderPanel(); }; g.appendChild(b); });
+      g.style.flex = '1'; row.append(g, num, el('span', 'unit', 'cm')); w.append(lab, row); box.appendChild(w);
+    }
+    box.appendChild(el('p', 'note', `播放時拖曳橘色手把慢慢移動，彈簧被拉長；物體停下時，讀數就是剛好平衡的拉力（手最快每秒 25 cm）。編輯時拖曳掛勾可以改勾到別的物體。`));
     const row = el('div', 'btnrow'); const x = el('button', 'btn danger', '刪除彈簧秤'); x.type = 'button'; x.onclick = deleteSel; row.appendChild(x); box.appendChild(row);
   } else if (s.kind === 'pin') {
     box.appendChild(el('h3', null, '<span>📌 轉軸釘</span>'));
