@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V17</title>
+<title>簡單機械實驗台V18</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -302,6 +302,17 @@ body.focus .fs2{display:inline-grid}
 .coords small{grid-column:1/-1;color:var(--dim);font-size:11.5px}
 .coords input.num{width:100%;border:1px solid var(--line);border-radius:7px;padding:3px 6px;background:#fff;font-weight:700;text-align:right;-webkit-user-select:text;user-select:text}
 .coords span{font-weight:700}
+
+/* 分組比較表 */
+table.gt{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;margin:2px 0 6px}
+table.gt th{font-size:11.5px;color:var(--dim);font-weight:700;text-align:right;padding:3px 4px;border-bottom:1px solid var(--line)}
+table.gt th:first-child,table.gt td:first-child{text-align:center}
+table.gt td{text-align:right;padding:5px 4px;border-bottom:1px solid #f1f5f9;white-space:nowrap}
+table.gt td.o{color:var(--o);font-weight:800}table.gt td.g{color:var(--g);font-weight:800}
+.gl{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#dcfce7;color:#14532d}
+details.tot{margin-top:8px;border-top:1px dashed var(--line);padding-top:6px}
+details.tot summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--ink2)}
+.toolbar .ibtn.on,#playBtn.on{color:#fff}
 
 </style>
 </head>
@@ -1430,6 +1441,7 @@ const Phys = (function () {
       const f = 1 / (1 + this.damp * dt), axis = new Set(this.pins.filter(p => !p.b).map(p => p.a));
       // 被「等速／跟著手」的力帶著走的物體，移動不加阻尼：它的速度由力決定，阻尼只會讓力多作功（變成假的熱）
       const driven = new Set(this.forces.filter(x => x.mode !== 'fixed').map(x => x.body));
+      for (const s of this.springs) if (s.mode === 'speed' && s.body.dampAll) driven.add(s.body);   // 等速拉的彈簧秤勾著的拉環也一樣：阻尼會讓掛勾多作功
       for (const b of this.bodies) {
         const w0 = b.w; if (!axis.has(b)) b.w *= f; let loss = 0.5 * b.I * (w0 * w0 - b.w * b.w);   // 轉動仍有阻尼（等速移動時不轉，不會多作功）
         if (driven.has(b)) { this.dampLoss += loss; continue; }
@@ -1514,7 +1526,8 @@ const Phys = (function () {
       // 彈簧秤內建的阻尼（讓讀數穩定）消耗的能量 ＝ 手和物體對彈簧作的功 − 彈力位能的增加
       const pm1 = midPt(s.body, s.lp), Us1 = sprUs(s);
       if (s.active) { const dh = s.u[0] * (s.hand[0] - s.handE[0]) + s.u[1] * (s.hand[1] - s.handE[1]), dp = s.u[0] * (pm1[0] - s.pmE[0]) + s.u[1] * (pm1[1] - s.pmE[1]);
-        this.dampLoss += s.F * (dh - dp) - (Us1 - s.UsE); }
+        this.dampLoss += s.F * (dh - dp) - (Us1 - s.UsE);
+        s.workHook = (s.workHook || 0) + s.F * dp; s.distHook = (s.distHook || 0) + dp; }   // 彈簧秤對機械作的功（掛勾的拉力 × 掛勾移動）
       s.pmE = pm1; s.UsE = Us1; s.handE = s.hand.slice(); }
     // 繩重作的功（負值＝繩子位能增加）
     for (const q of this.rw) { const p1 = midPt(q.b, q.lp); this.ropeWork = (this.ropeWork || 0) - q.F * (p1[1] - q.p0[1]); }
@@ -1741,7 +1754,9 @@ function addPart(m, type, x, y, props = {}) {
   const p = Object.assign(base, d, props); m.parts.push(p); return p;
 }
 // 洞洞板（工作台）左右的範圍：比畫面寬，拖曳畫面時可以左右移動；兩端有擋板
-function benchTop(m) { return Math.max(m.H, 2.0); }   // 洞洞板高 2 m（預設畫面只看下面 1 m，可往上拖）
+function benchTop(m) { return Math.max(m.H, 2.0); }   // 彈簧秤／力拉的「物體」：連在一起的元件中最重的方塊（沒有就用掛勾所在的物體）
+function loadOf(m, partId, bodyOf) { let best = null; for (const id of linkedParts(partId, m)) { const q = partOf(m, id); if (q && q.type === 'block' && (!best || q.m > best.m)) best = q; } return bodyOf[(best || partOf(m, partId) || {}).id] || null; }
+// 洞洞板高 2 m（預設畫面只看下面 1 m，可往上拖）
 function benchX(m) { return [m.X0 != null ? m.X0 : -2.4, m.X1 != null ? m.X1 : m.W + 2.4]; }   // 洞洞板寬 6.4 m（-240 ~ 400 cm）
 const partOf = (m, id) => m.parts.find(p => p.id === id);
 const isBody = p => p && (p.type === 'plank' || p.type === 'block' || p.type === 'mpulley' || p.type === 'handle' || p.type === 'incline' || p.type === 'wheel');
@@ -1858,7 +1873,8 @@ function buildWorld(m) {
     const hk = pW(b, s.hook.lx, s.hook.ly), dx = s.hand[0] - hk[0], dy = s.hand[1] - hk[1], d = Math.hypot(dx, dy) || 1;
     let Mref = 0; for (const id of linkedParts(s.hook.part)) { const q = partOf(m, id); if (q && isBody(q) && q.type !== 'handle' && !(q.type === 'incline' && q.fixed)) Mref += q.m || 0; }
     W.springs.push({ id: s.id, body: b, lp: [s.hook.lx, s.hook.ly], hand: s.hand.slice(), target: s.hand.slice(), L0: s.L0, k: s.k, zeta: 1, Mref,
-      mode: s.mode || 'hand', v: s.v || 0.05, maxDist: s.maxDist || 0.3, dir: [dx / d, dy / d], moved: 0, tRun: 0 });
+      mode: s.mode || 'hand', v: s.v || 0.05, maxDist: s.maxDist || 0.3, dir: [dx / d, dy / d], moved: 0, tRun: 0,
+      stopBy: s.stopBy || 'hand', liftH: s.liftH || 0.1, load: loadOf(m, s.hook.part, bodyOf) });
   }
   for (const f of m.forces) {
     const b = bodyOf[f.part]; if (!b) continue;
@@ -2085,6 +2101,8 @@ function drawArrow(tail, head, color, w, dashed) {
   c.beginPath(); c.moveTo(head[0], head[1]); c.lineTo(head[0] - ux * hl - uy * hw, head[1] - uy * hl + ux * hw); c.lineTo(head[0] - ux * hl + uy * hw, head[1] - uy * hl - ux * hw); c.closePath(); c.fill();
 }
 
+// 老師提供的比較情境（原始模型）
+const UM = {"mpGroups":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p1","type":"mpulley","x":0.3,"y":0.2277,"a":0,"r":0.05,"m":0},{"id":"p3","type":"handle","x":0.35,"y":0.5299,"a":0},{"id":"p5","type":"block","x":0.3,"y":0.1,"a":0.0,"w":0.1,"h":0.1,"m":3},{"id":"p8","type":"mpulley","x":0.65,"y":0.2283,"a":0,"r":0.05,"m":0},{"id":"p14","type":"pulley","x":0.75,"y":0.6155,"a":0,"r":0.05},{"id":"p15","type":"mpulley","x":0.85,"y":0.2283,"a":0,"r":0.05,"m":0},{"id":"p16","type":"plank","x":0.75,"y":0.2283,"a":-0.0,"L":0.25,"T":0.03,"m":0.5},{"id":"p19","type":"block","x":0.75,"y":0.1,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p49","type":"handle","x":0.9,"y":0.5303,"a":0},{"id":"p53","type":"mpulley","x":1.1512,"y":0.2313,"a":0,"r":0.05,"m":0},{"id":"p54","type":"pulley","x":1.2512,"y":0.6131,"a":0,"r":0.05},{"id":"p55","type":"mpulley","x":1.3512,"y":0.2313,"a":0,"r":0.05,"m":0},{"id":"p56","type":"plank","x":1.3512,"y":0.2313,"a":-0.0,"L":0.4,"T":0.03,"m":0.5},{"id":"p57","type":"block","x":1.35,"y":0.1,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p58","type":"handle","x":1.6003,"y":0.5298,"a":0},{"id":"p69","type":"pulley","x":1.4512,"y":0.6131,"a":0,"r":0.05},{"id":"p70","type":"mpulley","x":1.5512,"y":0.2313,"a":0,"r":0.05,"m":0}],"pins":[{"id":"j44","a":"p15","la":[0,0],"b":"p16","lb":[0.1,0]},{"id":"j45","a":"p8","la":[0,0],"b":"p16","lb":[-0.1,0]},{"id":"j71","a":"p53","la":[0,0],"b":"p56","lb":[-0.2,-0.0]},{"id":"j73","a":"p70","la":[0,0],"b":"p56","lb":[0.2,0.0]},{"id":"j75","a":"p55","la":[0,0],"b":"p56","lb":[0,0]}],"ropes":[{"id":"r4","a":{"part":null,"wx":0.25,"wy":0.6894},"via":[{"part":"p1","s":-1}],"b":{"part":"p3","lx":0,"ly":0},"L":0.921},{"id":"r50","a":{"part":null,"wx":0.6,"wy":0.6655},"via":[{"part":"p8","s":-1},{"part":"p14","s":1},{"part":"p15","s":-1}],"b":{"part":"p49","lx":0,"ly":0},"L":1.985},{"id":"r63","a":{"part":null,"wx":1.1012,"wy":0.6631},"via":[{"part":"p53","s":-1},{"part":"p54","s":1},{"part":"p55","s":-1},{"part":"p69","s":1},{"part":"p70","s":-1}],"b":{"part":"p58","lx":0,"ly":0},"L":3.043},{"id":"r66","a":{"part":"p1","lx":0,"ly":0},"via":[],"b":{"part":"p5","lx":0,"ly":0.05},"L":0.0777},{"id":"r67","a":{"part":"p16","lx":0,"ly":0},"via":[],"b":{"part":"p19","lx":0,"ly":0.05},"L":0.0783},{"id":"r82","a":{"part":"p55","lx":0,"ly":0},"via":[],"b":{"part":"p57","lx":0,"ly":0.05},"L":0.0813}],"forces":[],"scales":[{"id":"s91","hook":{"part":"p3","lx":0,"ly":0},"hand":[0.35,0.74],"L0":0.15,"k":245},{"id":"s96","hook":{"part":"p49","lx":0,"ly":0},"hand":[0.9,0.711],"L0":0.15,"k":245},{"id":"s97","hook":{"part":"p58","lx":0,"ly":0},"hand":[1.6,0.69],"L0":0.15,"k":245}],"n":98},"mpSizes":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p1","type":"mpulley","x":0.3,"y":0.2812,"a":0,"r":0.05,"m":0},{"id":"p3","type":"handle","x":0.35,"y":0.6367,"a":0},{"id":"p5","type":"block","x":0.3,"y":0.1,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p98","type":"mpulley","x":0.6,"y":0.275,"a":0,"r":0.1,"m":0},{"id":"p99","type":"handle","x":0.7,"y":0.6374,"a":0},{"id":"p100","type":"block","x":0.6,"y":0.1,"a":0,"w":0.1,"h":0.1,"m":3}],"pins":[],"ropes":[{"id":"r4","a":{"part":null,"wx":0.25,"wy":0.6894},"via":[{"part":"p1","s":-1}],"b":{"part":"p3","lx":0,"ly":0},"L":0.921},{"id":"r66","a":{"part":"p1","lx":0,"ly":0},"via":[],"b":{"part":"p5","lx":0,"ly":0.05},"L":0.1312},{"id":"r101","a":{"part":null,"wx":0.5,"wy":0.6894},"via":[{"part":"p98","s":-1}],"b":{"part":"p99","lx":0,"ly":0},"L":1.091},{"id":"r106","a":{"part":"p98","lx":0,"ly":0},"via":[],"b":{"part":"p100","lx":0,"ly":0.05},"L":0.125}],"forces":[],"scales":[{"id":"s91","hook":{"part":"p3","lx":0,"ly":0},"hand":[0.35,0.775],"L0":0.15,"k":245},{"id":"s104","hook":{"part":"p99","lx":0,"ly":0},"hand":[0.7,0.775],"L0":0.15,"k":245}],"n":107},"fixedSizes":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p1","type":"pulley","x":0.675,"y":0.8,"a":0,"r":0.05},{"id":"p2","type":"block","x":0.625,"y":0.325,"a":0,"w":0.1,"h":0.1,"m":2},{"id":"p3","type":"handle","x":0.725,"y":0.325,"a":0},{"id":"p6","type":"pulley","x":1.025,"y":0.8,"a":0,"r":0.1},{"id":"p7","type":"block","x":0.925,"y":0.325,"a":0,"w":0.1,"h":0.1,"m":2},{"id":"p8","type":"handle","x":1.125,"y":0.325,"a":0},{"id":"p12","type":"pulley","x":0.225,"y":1.1,"a":0,"r":0.05},{"id":"p13","type":"block","x":0.175,"y":0.325,"a":0,"w":0.1,"h":0.1,"m":2},{"id":"p14","type":"handle","x":1.7,"y":0.325,"a":0},{"id":"p17","type":"pulley","x":0.625,"y":1,"a":0,"r":0.05},{"id":"p18","type":"pulley","x":1.475,"y":0.825,"a":0,"r":0.025},{"id":"p19","type":"pulley","x":1.15,"y":1.1,"a":0,"r":0.1},{"id":"p20","type":"pulley","x":1.6,"y":1.1,"a":0,"r":0.1}],"pins":[],"ropes":[{"id":"r4","a":{"part":"p2","lx":0,"ly":0.05},"via":[{"part":"p1","s":1}],"b":{"part":"p3","lx":0,"ly":0},"L":1.0571},{"id":"r9","a":{"part":"p7","lx":0,"ly":0.05},"via":[{"part":"p6","s":1}],"b":{"part":"p8","lx":0,"ly":0},"L":1.2142},{"id":"r15","a":{"part":"p13","lx":0,"ly":0.05},"via":[{"part":"p12","s":1},{"part":"p17","s":-1},{"part":"p19","s":1},{"part":"p18","s":-1},{"part":"p20","s":1}],"b":{"part":"p14","lx":0,"ly":0},"L":4.4601}],"forces":[],"scales":[{"id":"s10","hook":{"part":"p3","lx":0,"ly":0},"hand":[0.725,0.175],"L0":0.15,"k":245},{"id":"s11","hook":{"part":"p8","lx":0,"ly":0},"hand":[1.125,0.175],"L0":0.15,"k":245},{"id":"s22","hook":{"part":"p14","lx":0,"ly":0},"hand":[1.7,0.175],"L0":0.15,"k":245}],"n":23},"lever23":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p2","type":"plank","x":0.55,"y":1,"a":0,"L":1,"T":0.03,"m":0.5},{"id":"p4","type":"block","x":0.3,"y":0.825,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p23","type":"pivot","x":0.05,"y":1,"a":0},{"id":"p59","type":"plank","x":0.55,"y":0.5,"a":0,"L":1,"T":0.03,"m":0.5},{"id":"p60","type":"block","x":0.55,"y":0.325,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p61","type":"pivot","x":0.05,"y":0.5,"a":0},{"id":"p66","type":"plank","x":2,"y":1.05,"a":0,"L":1,"T":0.03,"m":0.5},{"id":"p67","type":"block","x":2.5,"y":0.9,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p68","type":"pivot","x":1.5,"y":1.05,"a":0},{"id":"p73","type":"plank","x":2,"y":0.5,"a":0,"L":1,"T":0.03,"m":0.5},{"id":"p74","type":"block","x":2.5,"y":0.35,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p75","type":"pivot","x":1.5,"y":0.5,"a":0}],"pins":[{"id":"j57","a":"p2","la":[-0.5,0],"b":"p23","lb":[0,0]},{"id":"j62","a":"p59","la":[-0.5,0],"b":"p61","lb":[0,0]},{"id":"j69","a":"p66","la":[-0.5,0],"b":"p68","lb":[0,0]},{"id":"j76","a":"p73","la":[-0.5,0],"b":"p75","lb":[0,0]}],"ropes":[{"id":"r58","a":{"part":"p2","lx":-0.25,"ly":0},"via":[],"b":{"part":"p4","lx":0,"ly":0.05},"L":0.125},{"id":"r65","a":{"part":"p59","lx":0,"ly":0},"via":[],"b":{"part":"p60","lx":0,"ly":0.05},"L":0.125},{"id":"r72","a":{"part":"p66","lx":0.5,"ly":0},"via":[],"b":{"part":"p67","lx":0,"ly":0.05},"L":0.1},{"id":"r77","a":{"part":"p73","lx":0.5,"ly":0},"via":[],"b":{"part":"p74","lx":0,"ly":0.05},"L":0.1}],"forces":[],"scales":[{"id":"s7","hook":{"part":"p2","lx":0.5,"ly":0},"hand":[1.05,1.15],"L0":0.15,"k":245},{"id":"s64","hook":{"part":"p59","lx":0.5,"ly":0},"hand":[1.05,0.65],"L0":0.15,"k":245},{"id":"s71","hook":{"part":"p66","lx":-0.25,"ly":0},"hand":[1.731,1.3446],"L0":0.15,"k":490},{"id":"s78","hook":{"part":"p73","lx":0,"ly":0},"hand":[1.986,0.653],"L0":0.15,"k":490}],"n":81},"lever1":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p2","type":"plank","x":1.25,"y":1.35,"a":0,"L":1,"T":0.03,"m":0.5},{"id":"p4","type":"block","x":0.75,"y":1.175,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p23","type":"pivot","x":1,"y":1.35,"a":0},{"id":"p29","type":"plank","x":1,"y":1.075,"a":0,"L":1,"T":0.03,"m":0.5},{"id":"p30","type":"block","x":0.5,"y":0.9,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p31","type":"pivot","x":1,"y":1.075,"a":0},{"id":"p37","type":"plank","x":0.75,"y":0.8,"a":0,"L":1,"T":0.03,"m":0.5},{"id":"p38","type":"block","x":0.25,"y":0.625,"a":-0.0,"w":0.1,"h":0.1,"m":3},{"id":"p43","type":"pivot","x":1,"y":0.8,"a":0}],"pins":[{"id":"j34","a":"p2","la":[-0.25,0],"b":"p23","lb":[0,0]},{"id":"j35","a":"p29","la":[0,0],"b":"p31","lb":[0,0]},{"id":"j44","a":"p37","la":[0.25,0],"b":"p43","lb":[0,0]}],"ropes":[{"id":"r28","a":{"part":"p2","lx":-0.5,"ly":0},"via":[],"b":{"part":"p4","lx":0,"ly":0.05},"L":0.125},{"id":"r36","a":{"part":"p29","lx":-0.5,"ly":0},"via":[],"b":{"part":"p30","lx":0,"ly":0.05},"L":0.125},{"id":"r45","a":{"part":"p37","lx":-0.5,"ly":0},"via":[],"b":{"part":"p38","lx":0,"ly":0.05},"L":0.125}],"forces":[],"scales":[{"id":"s7","hook":{"part":"p2","lx":0.5,"ly":0},"hand":[1.75,1.2],"L0":0.15,"k":490},{"id":"s33","hook":{"part":"p29","lx":0.5,"ly":0},"hand":[1.496,0.925],"L0":0.15,"k":490},{"id":"s42","hook":{"part":"p37","lx":0.5,"ly":0},"hand":[1.1735,0.65],"L0":0.15,"k":490}],"n":46},"incline":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p6","type":"incline","x":0.36,"y":0.2,"a":0,"base":0.45,"H":0.6,"dir":1,"fixed":true,"m":5},{"id":"p7","type":"block","x":0.367,"y":0.5,"a":0.9828,"w":0.1,"h":0.1,"m":2},{"id":"p8","type":"block","x":0.75,"y":0.5,"a":0,"w":0.1,"h":0.1,"m":2},{"id":"p13","type":"incline","x":1.255,"y":0.2,"a":0,"base":0.8,"H":0.6,"dir":-1,"fixed":true,"m":5},{"id":"p14","type":"block","x":1.21,"y":0.5,"a":-0.6747,"w":0.1,"h":0.1,"m":2}],"pins":[],"ropes":[],"forces":[],"scales":[{"id":"s11","hook":{"part":"p7","lx":0.05,"ly":0},"hand":[0.4796,0.6543],"L0":0.15,"k":245},{"id":"s12","hook":{"part":"p8","lx":0,"ly":0.05},"hand":[0.75,0.7],"L0":0.15,"k":245},{"id":"s16","hook":{"part":"p14","lx":-0.05,"ly":0},"hand":[1.0519,0.621],"L0":0.15,"k":245}],"n":17},"wheelGroups":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p1","type":"pivot","x":0.175,"y":1,"a":0},{"id":"p2","type":"wheel","x":0.175,"y":1,"a":0,"R":0.1,"r":0.05,"m":0.5},{"id":"p4","type":"block","x":0.125,"y":0.525,"a":0,"w":0.1,"h":0.1,"m":4},{"id":"p5","type":"handle","x":0.275,"y":0.35,"a":0},{"id":"p10","type":"pivot","x":0.55,"y":0.925,"a":0},{"id":"p11","type":"wheel","x":0.55,"y":0.925,"a":0,"R":0.2,"r":0.05,"m":0.5},{"id":"p12","type":"block","x":0.5,"y":0.525,"a":0,"w":0.1,"h":0.1,"m":4},{"id":"p13","type":"handle","x":0.75,"y":0.35,"a":0},{"id":"p18","type":"pivot","x":1.025,"y":1,"a":0},{"id":"p19","type":"wheel","x":1.025,"y":1,"a":-1.8326,"R":0.1,"r":0.05,"m":0.5},{"id":"p20","type":"block","x":1.125,"y":0.725,"a":0,"w":0.1,"h":0.1,"m":1},{"id":"p22","type":"pivot","x":1.45,"y":0.925,"a":0},{"id":"p23","type":"wheel","x":1.45,"y":0.925,"a":0,"R":0.2,"r":0.05,"m":0.5},{"id":"p24","type":"block","x":1.65,"y":0.725,"a":0,"w":0.1,"h":0.1,"m":1},{"id":"p35","type":"handle","x":0.975,"y":0.35,"a":0},{"id":"p39","type":"handle","x":1.4,"y":0.35,"a":0}],"pins":[{"id":"j3","a":"p2","la":[0,0],"b":"p1","lb":[0,0]},{"id":"j14","a":"p11","la":[0,0],"b":"p10","lb":[0,0]},{"id":"j26","a":"p19","la":[0,0],"b":"p18","lb":[0,0]},{"id":"j27","a":"p23","la":[0,0],"b":"p22","lb":[0,0]}],"ropes":[{"id":"r6","a":{"part":"p2","wind":true,"r":0.05,"s":-1},"via":[],"b":{"part":"p4","lx":0,"ly":0.05},"L":0.425},{"id":"r7","a":{"part":"p2","wind":true,"r":0.1,"s":1},"via":[],"b":{"part":"p5","lx":0,"ly":0},"L":0.65},{"id":"r15","a":{"part":"p11","wind":true,"r":0.05,"s":-1},"via":[],"b":{"part":"p12","lx":0,"ly":0.05},"L":0.35},{"id":"r16","a":{"part":"p11","wind":true,"r":0.2,"s":1},"via":[],"b":{"part":"p13","lx":0,"ly":0},"L":0.575},{"id":"r34","a":{"part":"p19","wind":true,"r":0.1,"s":1},"via":[],"b":{"part":"p20","lx":0,"ly":0.05},"L":0.225},{"id":"r36","a":{"part":"p19","wind":true,"r":0.05,"s":-1},"via":[],"b":{"part":"p35","lx":0,"ly":0},"L":0.65},{"id":"r38","a":{"part":"p23","wind":true,"r":0.2,"s":1},"via":[],"b":{"part":"p24","lx":0,"ly":0.05},"L":0.15},{"id":"r40","a":{"part":"p23","wind":true,"r":0.05,"s":-1},"via":[],"b":{"part":"p39","lx":0,"ly":0},"L":0.575}],"forces":[],"scales":[{"id":"s32","hook":{"part":"p21","lx":0,"ly":0},"hand":[1.125,0.32],"L0":0.15,"k":245},{"id":"s42","hook":{"part":"p5","lx":0,"ly":0},"hand":[0.275,0.2],"L0":0.15,"k":245},{"id":"s43","hook":{"part":"p13","lx":0,"ly":0},"hand":[0.75,0.2],"L0":0.15,"k":245},{"id":"s44","hook":{"part":"p35","lx":0,"ly":0},"hand":[0.975,0.2],"L0":0.15,"k":245},{"id":"s45","hook":{"part":"p39","lx":0,"ly":0},"hand":[1.4,0.2],"L0":0.15,"k":245}],"n":46},"wheelIncline":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p1","type":"incline","x":0.5,"y":0.1,"a":0,"base":0.4,"H":0.3,"dir":1,"fixed":true,"m":5},{"id":"p2","type":"block","x":0.3505,"y":0.15,"a":0.6435,"w":0.1,"h":0.1,"m":1},{"id":"p4","type":"wheel","x":0.8,"y":0.425,"a":0,"R":0.1,"r":0.05,"m":0.5},{"id":"p6","type":"handle","x":0.8966,"y":0.2177,"a":0},{"id":"p10","type":"pivot","x":0.8,"y":0.425,"a":0}],"pins":[{"id":"j11","a":"p4","la":[0,0],"b":"p10","lb":[0,0]}],"ropes":[{"id":"r5","a":{"part":"p2","lx":0.05,"ly":0},"via":[],"b":{"part":"p4","wind":true,"r":0.05,"s":1},"L":0.4746},{"id":"r7","a":{"part":"p4","wind":true,"r":0.1,"s":1},"via":[],"b":{"part":"p6","lx":0,"ly":0},"L":0.2056}],"forces":[],"scales":[{"id":"s8","hook":{"part":"p6","lx":0,"ly":0},"hand":[0.9,0.075],"L0":0.15,"k":245}],"n":12},"leverMp":{"W":1.6,"H":1,"grid":0.05,"mu":0,"damp":3,"leverWeight":false,"parts":[{"id":"p1","type":"plank","x":0.5,"y":0.5,"a":0,"L":1,"T":0.03,"m":0.5},{"id":"p2","type":"pivot","x":0,"y":0.5,"a":0},{"id":"p4","type":"block","x":0.5,"y":0.35,"a":0,"w":0.1,"h":0.1,"m":10},{"id":"p6","type":"pulley","x":1.05,"y":0.8,"a":0,"r":0.025},{"id":"p7","type":"pivot","x":0.975,"y":0.8,"a":0},{"id":"p8","type":"handle","x":1.075,"y":0.5,"a":0},{"id":"p10","type":"mpulley","x":1,"y":0.6,"a":0,"r":0.025,"m":0}],"pins":[{"id":"j3","a":"p1","la":[-0.5,0],"b":"p2","lb":[0,0]}],"ropes":[{"id":"r5","a":{"part":"p1","lx":0,"ly":0},"via":[],"b":{"part":"p4","lx":0,"ly":0.05},"L":0.1},{"id":"r9","a":{"part":"p7"},"via":[{"part":"p10","s":-1},{"part":"p6","s":1}],"b":{"part":"p8","lx":0,"ly":0},"L":0.8571},{"id":"r11","a":{"part":"p10","lx":0,"ly":0},"via":[],"b":{"part":"p1","lx":0.5,"ly":0},"L":0.1}],"forces":[],"scales":[{"id":"s12","hook":{"part":"p8","lx":0,"ly":0},"hand":[1.075,0.35],"L0":0.15,"k":245}],"n":13}};
 /* ================= 預設情境 ================= */
 function sideOver(m, prev, pul, next, under) {        // 選繩子繞滑輪的方向：繞得最少；差不多時，定滑輪從上方、動滑輪從下方
   const cand = [1, -1].map(s => {
@@ -2100,64 +2118,126 @@ function sideOver(m, prev, pul, next, under) {        // 選繩子繞滑輪的�
 }
 function pulleyPt(q) { const a = [q.x, q.y]; a.r = q.r; return a; }
 
+
+// 情境工具：複製老師的模型、整組平移、改成「等速拉、物體升高 h 後停」
+// 接近鉛直（30° 以內）的彈簧秤改成正鉛直：斜拉會讓槓桿讀數偏離整數，等速拉時也會越拉越斜而翻轉
+function plumbScales(m) {
+  for (const s of m.scales) {
+    const p = m.parts.find(q => q.id === s.hook.part), a = p.a || 0;
+    const hx = p.x + s.hook.lx * Math.cos(a) - s.hook.ly * Math.sin(a), hy = p.y + s.hook.lx * Math.sin(a) + s.hook.ly * Math.cos(a);
+    const dx = s.hand[0] - hx, dy = s.hand[1] - hy, d = Math.hypot(dx, dy);
+    if (d > 1e-6 && Math.abs(dx) / d < Math.sin(Math.PI / 6)) s.hand = [hx, hy + Math.sign(dy || -1) * d];
+  }
+  return m;
+}
+const cloneUM = k => { const m = JSON.parse(JSON.stringify(UM[k])); m.scales = (m.scales || []).filter(s => m.parts.some(p => p.id === s.hook.part)); return plumbScales(m); };
+function shiftModel(m, dx, dy) {
+  for (const p of m.parts) { p.x += dx; p.y += dy; }
+  for (const r of m.ropes) for (const e of [r.a, r.b]) if (!e.part) { e.wx += dx; e.wy += dy; }
+  for (const s of m.scales) s.hand = [s.hand[0] + dx, s.hand[1] + dy];
+  for (const j of m.pins) if (!j.b && j.lb) j.lb = [j.lb[0] + dx, j.lb[1] + dy];
+  return m;
+}
+// 斜面：方塊改 5 kgw，角度與斜面完全一致、貼緊斜面，起點往下移（升高 10 cm 後仍完整留在斜面上）
+function inclineModel() {
+  const m = cloneUM('incline'), P = id => m.parts.find(p => p.id === id);
+  const put = (blk, inc, s, sc) => {   // s：方塊中心沿斜面離最低點的距離
+    const b = P(blk), q = P(inc), d = q.dir, L = Math.hypot(q.base, q.H);
+    const ux = d * q.base / L, uy = q.H / L, nx = -d * q.H / L, ny = q.base / L;   // 沿斜面往上、斜面外側法線
+    const x0 = q.x - d * 2 * q.base / 3, y0 = q.y - q.H / 3;                        // 斜面最低點（形心往回推）
+    Object.assign(b, { x: x0 + ux * s + nx * b.h / 2, y: y0 + uy * s + ny * b.h / 2, a: Math.atan2(uy, ux) - (d === 1 ? 0 : Math.PI), m: 5 });
+    const S = m.scales.find(z => z.id === sc), hx = b.x + ux * b.w / 2, hy = b.y + uy * b.w / 2;
+    S.hook = { part: blk, lx: d * b.w / 2, ly: 0 }; S.hand = [hx + ux * S.L0, hy + uy * S.L0];
+  };
+  put('p7', 'p6', 0.42, 's11'); put('p14', 'p13', 0.62, 's16');
+  P('p8').m = 5;
+  return m;
+}
+function shiftParts(m, ids, dx, dy) {   // 只移動部分元件（連同掛在上面的彈簧秤手把）
+  for (const p of m.parts) if (ids.includes(p.id)) { p.x += dx; p.y += dy; }
+  for (const s of m.scales) if (ids.includes(s.hook.part)) s.hand = [s.hand[0] + dx, s.hand[1] + dy];
+  return m;
+}
+const widen = (m, w) => { for (const p of m.parts) if (p.type === 'block') p.w = w; return m; };
+function lever1Model() {   // 方塊寬 20 cm；最下面一組往下 20 cm、最上面一組往上 20 cm，三組拉開；中間那組手把 x = 149.8 cm 讀數才剛好 3 kgw
+  const m = widen(cloneUM('lever1'), 0.2);
+  shiftParts(m, ['p37', 'p43', 'p38'], 0, -0.2); shiftParts(m, ['p2', 'p23', 'p4'], 0, 0.2);
+  const s = m.scales.find(z => z.id === 's33'); s.hand = [1.498, s.hand[1]];
+  return m;
+}
+function wheelWModel() {   // 輪軸的功：右邊兩組（物體掛在輪上）物體往下 10 cm、繩子加長，升高 10 cm 時才不會捲進輪子
+  const m = shiftModel(cloneUM('wheelGroups'), 0, 0.3);
+  for (const id of ['p20', 'p24']) { m.parts.find(p => p.id === id).y -= 0.1; for (const r of m.ropes) if (r.a.part === id || r.b.part === id) r.L = (r.L || 0) + 0.1; }
+  return m;
+}
+function energize(m, h) { for (const s of m.scales) Object.assign(s, { mode: 'speed', v: 0.05, stopBy: 'lift', liftH: h }); return m; }
 const SCENES = [
-  { id: 'lever', icon: '⚖️', name: '槓桿：等速抬起重物', tag: '支點在中間・省力',
-    story: '木條套在磁吸轉軸上，左端用繩子吊著 3 kgw 的方塊。在右端畫一個向下的力，設成「等速」，按播放：手要出多少力，才能把方塊等速抬起來？',
-    ask: ['按 ▶ 播放，讀出施力 F。和方塊的重量比，是省力還是費力？', '比較施力點移動的距離和方塊上升的距離。', '看「功與能」：施力作的功和方塊增加的位能有什麼關係？', '把力改成「固定力」並調成 1.5 kgw，再播放一次，會發生什麼事？'],
+  { id: 'scale', sec: '認識工具', icon: '⚖️', name: '彈簧秤：慢慢拉起方塊', tag: '力會自己平衡',
+    story: '手拿彈簧秤，掛勾勾住桌上 2 kgw 的方塊。按 ▶ 播放後，拖曳彈簧秤上方的橘色手把慢慢往上拉，看讀數怎麼變。',
+    ask: ['方塊還沒離開桌面時，讀數一直變大嗎？', '方塊被拉離桌面後，讀數停在多少？和方塊重量比較。', '停下來不動時，彈簧秤的拉力和方塊的重力有什麼關係？', '選取彈簧秤，把模式改成「等速拉」再播放一次，讀數有改變嗎？'],
     build() {
       const m = newModel();
-      const pv = addPart(m, 'pivot', 0.55, 0.55);
-      const pl = addPart(m, 'plank', 0.80, 0.55, { L: 1.0 });
-      m.pins.push({ id: uid(m, 'j'), a: pl.id, la: [-0.25, 0], b: pv.id, lb: [0, 0] });
-      const bl = addPart(m, 'block', 0.30, 0.36, { m: 3 });
-      m.ropes.push({ id: uid(m, 'r'), a: { part: pl.id, lx: -0.5, ly: 0 }, via: [], b: { part: bl.id, lx: 0, ly: 0.05 } });
-      m.forces.push({ id: uid(m, 'f'), part: pl.id, lx: 0.5, ly: 0, ang: -Math.PI / 2, mag: 1, mode: 'speed', v: 0.05, maxDist: 0.15, follow: false });
+      const bl = addPart(m, 'block', 0.80, 0.0508, { m: 2 });
+      m.scales.push({ id: uid(m, 's'), hook: { part: bl.id, lx: 0, ly: 0.05 }, hand: [0.80, 0.25], L0: 0.15, k: SPRING_K });
       return m;
     } },
-  { id: 'fixed', icon: '⭕', name: '定滑輪：拉起方塊', tag: '不省力・改變方向',
-    story: '黑板上有一個定滑輪，繩子一端綁著桌上的方塊，另一端是拉環。在拉環上畫一個向下的力，設成「等速」往下拉。',
-    ask: ['播放後讀出施力 F 和繩子張力 T，和方塊重量比較。', '手往下拉的距離，和方塊上升的距離一樣嗎？', '定滑輪有什麼好處？'],
-    build() {
-      const m = newModel();
-      const pu = addPart(m, 'pulley', 0.775, 0.825, { r: 0.025 });
-      const bl = addPart(m, 'block', 0.75, 0.0508, { m: 2 });
-      const hd = addPart(m, 'handle', 0.80, 0.45);
-      m.ropes.push({ id: uid(m, 'r'), a: { part: bl.id, lx: 0, ly: 0.05 }, via: [{ part: pu.id, s: sideOver(m, [0.75, 0.1], pulleyPt(pu), [0.80, 0.45], false) }], b: { part: hd.id, lx: 0, ly: 0 } });
-      m.forces.push({ id: uid(m, 'f'), part: hd.id, lx: 0, ly: 0, ang: -Math.PI / 2, mag: 2, mode: 'speed', v: 0.05, maxDist: 0.3, follow: false });
-      return m;
-    } },
-  { id: 'mpulley', icon: '🔘', name: '動滑輪', tag: '省力・費時',
-    story: '繩子一端固定在黑板上，繞過動滑輪下方，另一端是拉環。動滑輪重 0.6 kgw，下面掛 2 kgw 的方塊。在拉環上畫一個向上的等速力。',
-    ask: ['播放後讀出 F。和「(方塊重 ＋ 滑輪重) ÷ 2」比較。', '手往上拉 20 cm，方塊上升多少？', '把動滑輪的質量調小，F 怎麼變？'],
-    build() {
-      const m = newModel();
-      const mp = addPart(m, 'mpulley', 0.725, 0.525, { r: 0.025, m: 0.6 });
-      const bl = addPart(m, 'block', 0.725, 0.525 - 0.025 - 0.012 - 0.05, { m: 2 });
-      m.pins.push({ id: uid(m, 'j'), a: bl.id, la: [0, 0.087], b: mp.id, lb: [0, 0] });
-      const hd = addPart(m, 'handle', 0.75, 0.80);
-      m.ropes.push({ id: uid(m, 'r'), a: { part: null, wx: 0.70, wy: 0.90 }, via: [{ part: mp.id, s: sideOver(m, [0.70, 0.90], pulleyPt(mp), [0.75, 0.80], true) }], b: { part: hd.id, lx: 0, ly: 0 } });
-      m.forces.push({ id: uid(m, 'f'), part: hd.id, lx: 0, ly: 0, ang: Math.PI / 2, mag: 1.3, mode: 'speed', v: 0.05, maxDist: 0.2, follow: false });
-      return m;
-    } },
-  { id: 'tackle', icon: '⛓️', name: '滑輪組：兩個動滑輪', tag: '一條繩子・省力 4 倍',
-    story: '同一條繩子：一端綁在黑板上，往下繞過左邊動滑輪，往上繞過大定滑輪，再往下繞過右邊動滑輪，最後往上到拉環。兩個動滑輪都用轉軸釘釘在同一個方塊上。方塊重 4 kgw，滑輪的重量先不計（可以在滑輪的設定裡調整）。在拉環上畫一個向上的等速力。',
-    ask: ['數一數：有幾段繩子在往上拉這個方塊？', '播放後讀出 F，和 4 kgw 比較，省力幾倍？', '手往上拉 40 cm，方塊上升多少？為什麼？', '看「功與能」：手作的功和方塊增加的位能一樣嗎？省力的機械有沒有省功？'],
-    build() {
-      const m = newModel();
-      const mA = addPart(m, 'mpulley', 0.60, 0.45, { r: 0.025, m: 0 }), mB = addPart(m, 'mpulley', 0.80, 0.45, { r: 0.025, m: 0 });
-      const P = addPart(m, 'pulley', 0.70, 0.85, { r: 0.075 });
-      const bl = addPart(m, 'block', 0.70, 0.45 - 0.087, { w: 0.3, h: 0.1, m: 4 });
-      m.pins.push({ id: uid(m, 'j'), a: bl.id, la: [-0.1, 0.087], b: mA.id, lb: [0, 0] });
-      m.pins.push({ id: uid(m, 'j'), a: bl.id, la: [0.1, 0.087], b: mB.id, lb: [0, 0] });
-      const hd = addPart(m, 'handle', 0.825, 0.55), A0 = [0.575, 0.85];
-      m.ropes.push({ id: uid(m, 'r'), a: { part: null, wx: A0[0], wy: A0[1] }, via: [
-        { part: mA.id, s: sideOver(m, A0, pulleyPt(mA), pulleyPt(P), true) },
-        { part: P.id, s: sideOver(m, pulleyPt(mA), pulleyPt(P), pulleyPt(mB), false) },
-        { part: mB.id, s: sideOver(m, pulleyPt(P), pulleyPt(mB), [0.825, 0.55], true) }], b: { part: hd.id, lx: 0, ly: 0 } });
-      m.forces.push({ id: uid(m, 'f'), part: hd.id, lx: 0, ly: 0, ang: Math.PI / 2, mag: 1, mode: 'speed', v: 0.05, maxDist: 0.4, follow: false });
-      return m;
-    } },
-  { id: 'table', icon: '🧊', name: '光滑桌面上的方塊', tag: '功與動能',
+  { id: 'lever1', pre: 'cap', sec: '一、槓桿', icon: '⚖️', name: '第一類槓桿：支點位置', tag: '支點在中間',
+    story: '三根一樣長的木條都套在磁吸轉軸上，左端吊著 3 kgw 的方塊，右端用彈簧秤往下拉。三組的差別只在支點的位置。',
+    ask: ['先預測：哪一組最省力？哪一組最費力？', '播放後讀出 A、B、C 三組的施力，看「分組比較」的倍數。', '量一量每組的「抗力臂」和「施力臂」，施力 × 施力臂 和 抗力 × 抗力臂 有什麼關係？', '支點在正中間的那組，是省力、費力，還是都不是？'],
+    build() { return lever1Model(); } },
+  { id: 'lever23', pre: 'cap', sec: '一、槓桿', icon: '📏', name: '第二類與第三類槓桿', tag: '抗力點或施力點在中間',
+    story: '左邊兩組是第二類槓桿：支點在一端，重物掛在中間，手在另一端往上拉。右邊兩組是第三類槓桿：重物掛在末端，手在中間往上拉。方塊都是 3 kgw。（右邊兩組的彈簧秤比較硬，每 1 kgw 伸長 2 cm。）',
+    ask: ['哪幾組省力？哪幾組費力？從「分組比較」的倍數判斷。', '第三類槓桿雖然費力，有什麼好處？（想想手移動一點點，重物移動多少）', '舉出生活中的第二類、第三類槓桿各一個例子。'],
+    build() { return widen(cloneUM('lever23'), 0.2); } },
+  { id: 'leverW', pre: true, sec: '一、槓桿', icon: '🏋️', name: '槓桿的功：抬高 5 cm', tag: '省力費時・功相同',
+    story: '和「第一類槓桿：支點位置」相同的三組槓桿。這次彈簧秤改成「等速拉」：先靜止 1 秒，再慢慢往下拉，直到每組的方塊都升高 5 cm 才停。',
+    ask: ['哪一組的手（施力點）移動得最遠？哪一組最短？', '比較每組的「作功 W」和「位能增加 ΔU」。', '最省力的那組有沒有比較省功？用「省力的機械一定費時（費距離）」說明。'],
+    build() { return energize(lever1Model(), 0.05); } },
+  { id: 'fixedSizes', pre: 'cap', sec: '二、滑輪', icon: '⭕', name: '定滑輪：大小與數量', tag: '不省力・改變方向',
+    story: '三組都用定滑輪把 2 kgw 的方塊吊起來，手用彈簧秤往下拉。有的滑輪比較小、有的比較大，還有一組讓繩子繞過好幾個定滑輪。',
+    ask: ['三組的施力一樣嗎？和方塊的重量比較。', '定滑輪變大，或多繞幾個定滑輪，施力有沒有改變？', '既然不省力，為什麼還要用定滑輪？'],
+    build() { return cloneUM('fixedSizes'); } },
+  { id: 'fixedW', pre: true, sec: '二、滑輪', icon: '🛞', name: '定滑輪的功：抬高 10 cm', tag: '施力距離＝物體升高',
+    story: '和「定滑輪：大小與數量」相同的三組裝置。彈簧秤改成等速往下拉，直到每組的方塊都升高 10 cm。',
+    ask: ['每組的手往下拉了多遠？和方塊升高的距離比較。', '比較每組的「作功 W」和「位能增加 ΔU」。'],
+    build() { return energize(shiftModel(cloneUM('fixedSizes'), 0, 0.15), 0.1); } },
+  { id: 'mpSizes', pre: 'cap', sec: '二、滑輪', icon: '🔘', name: '動滑輪：大小', tag: '省力一半',
+    story: '兩組都是動滑輪：繩子一端固定在黑板上，繞過動滑輪下方，另一端用彈簧秤往上拉，動滑輪下面吊 3 kgw 的方塊。兩組只差在動滑輪的大小（滑輪重量不計）。',
+    ask: ['兩組的施力是多少？和方塊重量比較。', '動滑輪變大，施力有沒有改變？', '有幾段繩子在往上拉方塊？'],
+    build() { return cloneUM('mpSizes'); } },
+  { id: 'mpGroups', pre: 'cap', sec: '二、滑輪', icon: '⛓️', name: '動滑輪組：1、2、3 個', tag: '段數越多越省力',
+    story: '三組都用一條繩子吊起 3 kgw 的方塊，動滑輪分別有 1 個、2 個、3 個（多個動滑輪用木條連在一起，滑輪重量不計）。手用彈簧秤往上拉。',
+    ask: ['數一數：A、B、C 各有幾段繩子在往上拉方塊？', '讀出每組的施力，和「方塊重 ÷ 繩子段數」比較。', '如果有 4 個動滑輪，施力會是多少？'],
+    build() { return cloneUM('mpGroups'); } },
+  { id: 'mpW', pre: true, sec: '二、滑輪', icon: '🏗️', name: '動滑輪組的功：抬高 10 cm', tag: '省力費時・功相同',
+    story: '和「動滑輪組：1、2、3 個」相同的三組裝置。彈簧秤改成等速往上拉，直到每組的方塊都升高 10 cm。',
+    ask: ['每組的手往上拉了多遠？和繩子段數有什麼關係？', '比較每組的「作功 W」和「位能增加 ΔU」。', '用這三組說明「機械可以省力，但不能省功」。'],
+    build() { return energize(cloneUM('mpGroups'), 0.1); } },
+  { id: 'wheelGroups', sec: '三、輪軸', icon: '☸️', name: '輪軸：施力在輪或在軸', tag: '輪半徑 ÷ 軸半徑',
+    story: '四組輪軸，軸半徑都是 5 cm，輪半徑有 10 cm 和 20 cm 兩種。左邊兩組把重物掛在軸上、手拉輪；右邊兩組把重物掛在輪上、手拉軸。',
+    ask: ['哪幾組省力？哪幾組費力？', '施力 × 施力那邊的半徑，和 重量 × 重物那邊的半徑，有什麼關係？', '螺絲起子、門把、方向盤是施力在輪還是在軸？'],
+    build() { return cloneUM('wheelGroups'); } },
+  { id: 'wheelW', pre: true, sec: '三、輪軸', icon: '🎡', name: '輪軸的功：抬高 10 cm', tag: '省力費時・功相同',
+    story: '和「輪軸：施力在輪或在軸」相同的四組輪軸（整組往上移，讓手有空間往下拉）。彈簧秤改成等速往下拉，直到每組的重物都升高 10 cm。',
+    ask: ['施力在輪上的組，手拉了多遠？施力在軸上的組呢？', '比較每組的「作功 W」和「位能增加 ΔU」。', '費力的組有什麼好處？'],
+    build() { return energize(wheelWModel(), 0.1); } },
+  { id: 'incline', pre: 'cap', sec: '四、斜面', icon: '📐', name: '斜面：坡度比較', tag: '坡度越緩越省力',
+    story: '三個 5 kgw 的方塊：左邊放在陡的斜面上、右邊放在緩的斜面上，都用彈簧秤沿著斜面往上拉；中間的方塊直接用彈簧秤往上吊。斜面都是光滑的。',
+    ask: ['三組的施力由大到小排列。', '斜面越緩，施力越大還是越小？', '施力 ÷ 重量，和「斜面高度 ÷ 斜面長度」比較看看。'],
+    build() { return inclineModel(); } },
+  { id: 'inclineW', pre: true, sec: '四、斜面', icon: '⛰️', name: '斜面的功：抬高 10 cm', tag: '省力費時・功相同',
+    story: '和「斜面：坡度比較」相同的三組。彈簧秤改成等速拉，直到每個方塊都升高 10 cm（沿斜面拉的方塊，要沿著斜面走比較遠才升高 10 cm）。',
+    ask: ['每組的手拉了多遠？哪一組最遠？', '比較每組的「作功 W」和「位能增加 ΔU」。', '盤山公路為什麼要繞來繞去？'],
+    build() { return energize(inclineModel(), 0.1); } },
+  { id: 'wheelIncline', pre: 'cap', sec: '五、組合與探究', icon: '🔧', name: '組合機械：輪軸＋斜面', tag: '兩種機械一起用',
+    story: '5 kgw 的方塊放在光滑斜面上，用繩子捲在輪軸的軸上；手用彈簧秤拉捲在輪上的繩子。',
+    ask: ['先只看斜面：沿斜面拉方塊需要多大的力？', '再看輪軸：輪半徑是軸半徑的幾倍？', '兩種機械一起用，總共省力幾倍？和讀數比較。'],
+    build() { const m = cloneUM('wheelIncline'); m.parts.find(p => p.id === 'p2').m = 5; return m; } },
+  { id: 'leverMp', pre: 'cap', sec: '五、組合與探究', icon: '🧰', name: '組合機械：槓桿＋動滑輪', tag: '兩種機械一起用',
+    story: '木條的左端套在轉軸上，中間吊著 10 kgw 的方塊；木條右端用動滑輪往上拉，繩子再繞過定滑輪，手用彈簧秤往下拉。',
+    ask: ['槓桿這部分：木條右端要多大的力？', '動滑輪這部分：又省了幾倍？', '彈簧秤的讀數和你的估算一樣嗎？'],
+    build() { return cloneUM('leverMp'); } },
+  { id: 'table', sec: '五、組合與探究', icon: '🧊', name: '光滑桌面上的方塊', tag: '功與動能',
     story: '平台上放著 1 kgw 的方塊，用繩子繞過定滑輪，吊著 0.5 kgw 的重物。桌面和平台都是光滑的（沒有摩擦）。放手以後會怎樣？',
     ask: ['播放後觀察：方塊是等速還是越來越快？', '看「功與能」：重物減少的位能跑到哪裡去了？', '把摩擦係數調大，再播放一次，能量怎麼分配？'],
     build() {
@@ -2169,77 +2249,12 @@ const SCENES = [
       m.ropes.push({ id: uid(m, 'r'), a: { part: b1.id, lx: 0.05, ly: 0 }, via: [{ part: pu.id, s: sideOver(m, [0.60, 0.45], pulleyPt(pu), [1.45, 0.30], false) }], b: { part: b2.id, lx: 0, ly: 0.04 } });
       return m;
     } },
-  { id: 'incline', icon: '📐', name: '斜面與垂直抬起', tag: '斜面省力・功相同',
-    story: '左邊用斜面把 2 kgw 的方塊沿斜面等速推上去，右邊直接把同樣的方塊垂直等速抬起。兩個方塊都升高 24 cm。',
-    ask: ['播放後比較兩個施力的大小，哪一個比較省力？', '比較兩個施力點移動的距離。', '兩種方法施力所作的功一樣嗎？（看「測量」裡每個力的作功）', '把斜面的高調低一點，推的力怎麼變？'],
-    build() {
-      const m = newModel();
-      const inc = addPart(m, 'incline', 0, 0, { base: 0.4, H: 0.3, dir: 1, fixed: true });
-      inc.x = 0.25 + 2 * 0.4 / 3; inc.y = 0.1;
-      const th = Math.atan2(0.3, 0.4), A = [0.25, 0], t0 = 0;   // 方塊下緣從斜面底端開始，推 40 cm 剛好到頂（升高 24 cm）
-      const bl = addPart(m, 'block', A[0] + Math.cos(th) * (t0 + 0.05) - Math.sin(th) * 0.0508, A[1] + Math.sin(th) * (t0 + 0.05) + Math.cos(th) * 0.0508, { m: 2, a: th });
-      m.forces.push({ id: uid(m, 'f'), part: bl.id, lx: 0, ly: 0, ang: th, mag: 1.2, mode: 'speed', v: 0.05, maxDist: 0.4, follow: false });
-      const b2 = addPart(m, 'block', 1.15, 0.0508, { m: 2 });
-      m.forces.push({ id: uid(m, 'f'), part: b2.id, lx: 0, ly: 0, ang: Math.PI / 2, mag: 2, mode: 'speed', v: 0.03, maxDist: 0.24, follow: false });
-      return m;
-    } },
-  { id: 'wheel', icon: '☸️', name: '輪軸：施力在輪上', tag: '省力・費時',
-    story: '輪軸套在黑板的轉軸上，輪半徑 10 cm、軸半徑 5 cm。4 kgw 的方塊用繩子捲在軸上，手拉的繩子捲在輪上，往下等速拉。',
-    ask: ['播放後讀出 F，驗證 F × R ＝ W × r。', '手拉 10 cm，方塊上升多少？', '試試看：施力在軸上、重物掛在輪上，會變成省力還是費力？（看下一個情境）'],
-    build() {
-      const m = newModel();
-      const pv = addPart(m, 'pivot', 0.80, 0.70);
-      const wh = addPart(m, 'wheel', 0.80, 0.70, { R: 0.10, r: 0.05, m: 0.5 });
-      m.pins.push({ id: uid(m, 'j'), a: wh.id, la: [0, 0], b: pv.id, lb: [0, 0] });
-      const bl = addPart(m, 'block', 0.75, 0.30, { m: 4 });
-      const hd = addPart(m, 'handle', 0.90, 0.42);
-      m.ropes.push({ id: uid(m, 'r'), a: { part: wh.id, wind: true, r: 0.05, s: -1 }, via: [], b: { part: bl.id, lx: 0, ly: 0.05 } });
-      m.ropes.push({ id: uid(m, 'r'), a: { part: wh.id, wind: true, r: 0.10, s: 1 }, via: [], b: { part: hd.id, lx: 0, ly: 0 } });
-      m.forces.push({ id: uid(m, 'f'), part: hd.id, lx: 0, ly: 0, ang: -Math.PI / 2, mag: 2, mode: 'speed', v: 0.05, maxDist: 0.2, follow: false });
-      return m;
-    } },
-  { id: 'wheel2', icon: '🎡', name: '輪軸：施力在軸上', tag: '費力・省時',
-    story: '同一個輪軸，這次手拉的繩子捲在軸上，1 kgw 的方塊掛在輪上。像擀麵棍、竹蜻蜓一樣，施力在軸上。',
-    ask: ['播放後讀出 F，比方塊重還是輕？', '手拉 10 cm，方塊上升多少？', '施力在軸上有什麼好處？'],
-    build() {
-      const m = newModel();
-      const pv = addPart(m, 'pivot', 0.80, 0.70);
-      const wh = addPart(m, 'wheel', 0.80, 0.70, { R: 0.10, r: 0.05, m: 0.5 });
-      m.pins.push({ id: uid(m, 'j'), a: wh.id, la: [0, 0], b: pv.id, lb: [0, 0] });
-      const bl = addPart(m, 'block', 0.70, 0.25, { m: 1 });
-      const hd = addPart(m, 'handle', 0.85, 0.45);
-      m.ropes.push({ id: uid(m, 'r'), a: { part: wh.id, wind: true, r: 0.10, s: -1 }, via: [], b: { part: bl.id, lx: 0, ly: 0.05 } });
-      m.ropes.push({ id: uid(m, 'r'), a: { part: wh.id, wind: true, r: 0.05, s: 1 }, via: [], b: { part: hd.id, lx: 0, ly: 0 } });
-      m.forces.push({ id: uid(m, 'f'), part: hd.id, lx: 0, ly: 0, ang: -Math.PI / 2, mag: 2, mode: 'speed', v: 0.03, maxDist: 0.1, follow: false });
-      return m;
-    } },
-  { id: 'scale', icon: '⚖️', name: '彈簧秤：慢慢拉起方塊', tag: '力會自己平衡',
-    story: '手拿彈簧秤，掛勾勾住桌上 2 kgw 的方塊。按 ▶ 播放後，拖曳彈簧秤上方的橘色手把慢慢往上拉，看讀數怎麼變。',
-    ask: ['方塊還沒離開桌面時，讀數一直變大嗎？', '方塊被拉離桌面後，讀數停在多少？和方塊重量比較。', '停下來不動時，彈簧秤的拉力和方塊的重力有什麼關係？', '選取彈簧秤，把模式改成「等速拉」再播放一次，讀數有改變嗎？'],
-    build() {
-      const m = newModel();
-      const bl = addPart(m, 'block', 0.80, 0.0508, { m: 2 });
-      m.scales.push({ id: uid(m, 's'), hook: { part: bl.id, lx: 0, ly: 0.05 }, hand: [0.80, 0.25], L0: 0.15, k: SPRING_K });
-      return m;
-    } },
-  { id: 'scalelever', icon: '🧷', name: '用彈簧秤讓槓桿平衡', tag: '抗力點在中間',
-    story: '木條的左端套在轉軸上，中間用繩子吊著 2 kgw 的方塊，右端勾著彈簧秤。播放後拖曳彈簧秤的手把往上拉，讓木條保持水平。',
-    ask: ['木條水平時，彈簧秤的讀數是多少？', '施力臂和抗力臂各是多少？驗證 F × L施 ＝ W × L抗。', '把彈簧秤改勾在木條的其他孔，讀數怎麼變？'],
-    build() {
-      const m = newModel();
-      const pv = addPart(m, 'pivot', 0.30, 0.55);
-      const pl = addPart(m, 'plank', 0.80, 0.55, { L: 1.0 });
-      m.pins.push({ id: uid(m, 'j'), a: pl.id, la: [-0.5, 0], b: pv.id, lb: [0, 0] });
-      const bl = addPart(m, 'block', 0.80, 0.36, { m: 2 });
-      m.ropes.push({ id: uid(m, 'r'), a: { part: pl.id, lx: 0, ly: 0 }, via: [], b: { part: bl.id, lx: 0, ly: 0.05 } });
-      m.scales.push({ id: uid(m, 's'), hook: { part: pl.id, lx: 0.5, ly: 0 }, hand: [1.30, 0.70], L0: 0.15, k: SPRING_K });
-      return m;
-    } },
-  { id: 'blank', icon: '🧩', name: '空白工作台', tag: '自己組裝',
+  { id: 'blank', sec: '五、組合與探究', icon: '🧩', name: '空白工作台', tag: '自己組裝',
     story: '一塊空白的磁吸黑板和光滑桌面。從「元件庫」拿元件，用「繩子」「轉軸釘」連接，再用「畫力」工具施力。',
     ask: ['磁吸轉軸 ＋ 木條：把木條拖到轉軸上就成了槓桿。', '用「繩子」工具從一個物體拖到另一個物體；經過滑輪時會自動繞過去。', '用「畫力」工具在物體上畫箭頭：起點是施力點，長度是力的大小。'],
     build() { return newModel(); } }
 ];
+
 
 /* ================= 應用程式：狀態、模擬迴圈、互動 ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2270,8 +2285,9 @@ const allScenes = () => SCENES.concat(app.my.map(myScene));
 const sceneById = id => allScenes().find(s => s.id === id);
 function loadScene(id) {
   const sc = sceneById(id) || SCENES[0];
-  stopWorld(); app.sceneId = sc.id; app.model = sc.build(); fixModel(app.model); app.sel = null; app.hist = { stack: [], idx: -1 }; commit();
+  stopWorld(); app.sceneId = sc.id; app.model = sc.build(); fixModel(app.model); if (sc.pre) prestretch(app.model, sc.pre === 'cap' ? 0.08 : 0); app.sel = null; app.hist = { stack: [], idx: -1 }; commit();
   sketch && sketch.load([]);
+  app.fitContent = true;
   try { history.replaceState(null, '', '#' + sc.id); } catch (e) {}
   fitView(); renderRail(); renderPanel(); updateToolbar();
 }
@@ -2280,7 +2296,7 @@ function loadScene(id) {
 function startWorld() {
   if (!app.world) {
     const { W, bodyOf } = buildWorld(app.model);
-    app.world = W; app.bodyOf = bodyOf; app.e0 = W.energy(); app.fAvg = {}; app.tAvg = {};
+    app.world = W; app.bodyOf = bodyOf; app.e0 = W.energy(); app.fAvg = {}; app.tAvg = {}; app.gbase = null;
     app.saved = snapshot();
   }
   app.running = true; updateToolbar();
@@ -2295,18 +2311,36 @@ function stopHere() {
   toast('已停止：物體留在目前位置，可以調整施力點或元件；按 ▶ 從這裡重新開始，↺ 回到播放前');
 }
 function stepOnce() { if (!app.world) startWorld(); app.running = false; for (let i = 0; i < 8; i++) simStep(); updateToolbar(); renderPanel(); }
-const DT = 1 / 240;
+const DT = 1 / 240, SETTLE = 1.0;   // 等速拉的彈簧秤：開始的 1 秒先不動，等裝置穩定
 function simStep() {
   const W = app.world; W.step(DT);
+  // 分組比較的起點：有等速拉的彈簧秤時，從它開始拉（穩定 1 秒後）算起；否則從一開始算
+  if (!app.gbase && (W.t >= SETTLE || !W.springs.some(s => s.mode === 'speed'))) app.gbase = captureBase();
   for (const f of W.forces) { const a = app.fAvg[f.id]; app.fAvg[f.id] = a == null ? f.F : a + (f.F - a) * 0.06; }
   for (const r of W.ropes) { const a = app.tAvg[r.id]; app.tAvg[r.id] = a == null ? r.T : a + (r.T - a) * 0.06; }
   for (const s of W.springs) {
     if (s.mode === 'speed') {                       // 等速拉：手沿彈簧秤方向等速移動
       const M = app.model, lim = [];                  // 到桌面或擋板還能走多遠（手不會穿過去）
       if (s.dir[1] < -1e-6) lim.push((s.hand[1] - 0.01) / -s.dir[1]); const [BX0, BX1] = benchX(M); if (s.dir[0] < -1e-6) lim.push((s.hand[0] - BX0 - 0.01) / -s.dir[0]); if (s.dir[0] > 1e-6) lim.push((BX1 - 0.01 - s.hand[0]) / s.dir[0]);
-      const remain = Math.max(0, Math.min(s.maxDist - s.moved, ...lim));
-      s.tRun += DT; const v = Math.min(s.v * Math.min(1, s.tRun / 0.3), Math.sqrt(2 * 0.3 * remain)), step = Math.min(v * DT, remain);   // 起步、停止都平順
-      if (step > 0) { s.hand = [s.hand[0] + s.dir[0] * step, s.hand[1] + s.dir[1] * step]; s.moved += step; }
+      if (W.t < SETTLE) { s.tRun = 0; s.y0 = null; }   // 先靜止一下讓裝置穩定，再開始等速拉
+      else if (s.stopBy === 'lift' && s.load) {
+        // 停止條件「物體升高 h」：手以設定速度拉，接近目標時依「還差多少」放慢；超過了手會稍微退回，最後物體停在 h（誤差約 0.05 cm）
+        s.tRun += DT; if (s.y0 == null) s.y0 = s.load.y;
+        const up = s.load.y - s.y0, e = s.liftH - up;
+        const r = up > 0.003 ? Math.min(20, Math.max(0.05, (s.distHook || 0) / up)) : 1;   // 掛勾移動／物體升高（彈簧伸長的變化不算）
+        const vmax = s.v * Math.min(1, Math.max(0.15, r)) * Math.min(1, s.tRun / 0.3);     // 物體比手快時手放慢，物體大約以設定速度上升
+        if (!s.liftDone) {
+          let v = Math.max(-vmax, Math.min(vmax, 1.2 * e * r));
+          if (v > 0) v = Math.min(v, Math.max(0, Math.min(...lim, 9)) / DT);
+          s.hand = [s.hand[0] + s.dir[0] * v * DT, s.hand[1] + s.dir[1] * v * DT]; s.moved += v * DT;
+          const sp = Math.hypot(s.load.vx, s.load.vy);
+          if (Math.abs(e) < 0.00005 && sp < 0.0005) s.liftDone = true;   // 停在 h ± 0.005 cm，各組的功才會一樣
+        }
+      } else {
+        const remain = Math.max(0, Math.min(s.maxDist - s.moved, ...lim));
+        s.tRun += DT; const v = Math.min(s.v * Math.min(1, s.tRun / 0.3), Math.sqrt(2 * 0.3 * remain)), step = Math.min(v * DT, remain);   // 起步、停止都平順
+        if (step > 0) { s.hand = [s.hand[0] + s.dir[0] * step, s.hand[1] + s.dir[1] * step]; s.moved += step; }
+      }
       s.target = s.hand.slice();
     }
     const dx = s.target[0] - s.hand[0], dy = s.target[1] - s.hand[1], d = Math.hypot(dx, dy), mx = 0.25 * DT;   // 手最快 25 cm/s，避免猛拉
@@ -2338,11 +2372,26 @@ function frame(t) {
 }
 
 /* ---------- 視角 ---------- */
+// 載入情境時，把整個裝置放進畫面（裝置比預設範圍大就縮小、超出就平移）
+function contentView() {
+  const m = app.model, IN = V.inner; if (!IN) return;
+  let x0 = Infinity, x1 = -Infinity, y1 = 0;
+  for (const p of m.parts) { const e = partExt(p); x0 = Math.min(x0, p.x - e); x1 = Math.max(x1, p.x + e); y1 = Math.max(y1, p.y + e); }
+  for (const s of m.scales) { x0 = Math.min(x0, s.hand[0] - 0.05); x1 = Math.max(x1, s.hand[0] + 0.05); y1 = Math.max(y1, s.hand[1] + 0.05); }
+  for (const r of m.ropes) for (const e of [r.a, r.b]) if (!e.part) { x0 = Math.min(x0, e.wx); x1 = Math.max(x1, e.wx); y1 = Math.max(y1, e.wy); }
+  if (!isFinite(x0)) { app.zoom = 1; app.panX = 0; app.panY = 0; return; }
+  y1 += 0.12; const iw = IN.r - IN.l, ih = IN.b - IN.t, s0 = Math.min(iw / m.W, ih / (m.H + 0.03));
+  const z = Math.min(1, iw / ((x1 - x0 + 0.2) * s0), ih / (Math.max(y1, 0.5) * s0));
+  app.zoom = Math.max(0.4, z); const vw = iw / (s0 * app.zoom);
+  app.panX = (x0 >= -0.02 && x1 <= m.W + 0.02 && app.zoom === 1) ? 0 : (x0 + x1) / 2 - m.W / 2; app.panY = 0;
+  if (app.zoom === 1 && x1 - x0 <= vw && (x0 < 0 || x1 > m.W)) app.panX = (x0 + x1) / 2 - m.W / 2;
+}
 function fitView() {
   const st = $('#stage').getBoundingClientRect(), m = app.model;
   V.w = Math.max(200, st.width); V.h = Math.max(200, st.height); V.dpr = Math.min(window.devicePixelRatio || 1, 3);
   // 木框固定在畫面四周（不跟著動）；框內是可以拖曳的洞洞板。最下面的框就是桌面的位置
   const IN = V.inner = { l: 24, t: 12, r: V.w - 12, b: V.h - 22 }, iw = IN.r - IN.l, ih = IN.b - IN.t;
+  if (app.fitContent) { app.fitContent = false; contentView(); }
   V.s = Math.min(iw / m.W, ih / (m.H + 0.03)) * (app.zoom || 1);
   const [X0, X1] = benchX(m), vw = iw / V.s, vh = ih / V.s;
   let cx = m.W / 2 + (app.panX || 0); cx = vw >= X1 - X0 ? (X0 + X1) / 2 : clamp(cx, X0 + vw / 2, X1 - vw / 2);
@@ -2381,6 +2430,8 @@ function draw() {
   const parts = m.parts.slice().sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
   for (const p of parts) drawPart(p, poseOf(p.id), sel && sel.kind === 'part' && sel.id === p.id);
   for (const r of m.ropes) if (hasWind(r)) drawRopeItem(r);
+  // 多組裝置時，每組上方標 A、B、C
+  if (!app.capturing || true) { const gs = groupsOf(m); if (gs.length >= 2) for (const g of gs) { const L = g.load && poseOf(g.load.id), ex = L ? Math.abs(Math.cos(L.a || 0)) * g.load.w / 2 + Math.abs(Math.sin(L.a || 0)) * g.load.h / 2 : 0, lx = L ? L.x - ex - 0.04 : (g.x0 + g.x1) / 2, ly = L ? L.y : g.top + 0.07;   /* 標在物體左側 */ label(g.label, lx, ly, { px: 15, weight: 800, color: '#14532d', bg: 'rgba(236,253,245,.92)' }); } }
   // 轉軸釘
   for (const j of m.pins) drawPin(pinWorld(j), sel && sel.kind === 'pin' && sel.id === j.id);
   // 彈簧秤
@@ -2462,8 +2513,8 @@ function ropeEndHit(w) {
 }
 // 繩子只會被拉長，不會自動縮短
 // 等速力（硬性）和彈簧秤（軟性）接在同一組物體上會互相拉扯
-function linkedParts(id) {
-  const m = app.model, seen = new Set([id]), q = [id];
+function linkedParts(id, mm) {
+  const m = mm || app.model, seen = new Set([id]), q = [id];
   const nb = x => { const out = []; for (const j of m.pins) { if (j.a === x && j.b) out.push(j.b); if (j.b === x) out.push(j.a); }
     for (const r of m.ropes) { const ps = [r.a.part, r.b.part].concat(r.via.map(v => v.part)).filter(Boolean); if (ps.includes(x)) out.push(...ps); } return out; };
   while (q.length) { const c = q.pop(); for (const o of nb(c)) { const op = partOf(m, o); if (!op || seen.has(o) || op.type === 'pivot' || op.type === 'pulley') continue; seen.add(o); q.push(o); } }
@@ -2571,6 +2622,71 @@ function resizeWheel(p, R, r) {
     fitRope(it.rp);
   }
   extendRopes();
+}
+/* ---------- 分組：同一組裝置（繩子、轉軸釘、彈簧秤、力連在一起的元件），由左到右標 A、B、C ---------- */
+function groupsOf(m) {
+  const par = {}, find = x => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; }, uni = (a, b) => { if (a && b && par[a] && par[b]) par[find(a)] = find(b); };
+  for (const p of m.parts) par[p.id] = p.id;
+  for (const j of m.pins) uni(j.a, j.b);
+  for (const r of m.ropes) { const ids = [r.a.part, r.b.part].concat(r.via.map(v => v.part)).filter(Boolean); for (let i = 1; i < ids.length; i++) uni(ids[0], ids[i]); }
+  const G = new Map();
+  const get = id => { const k = find(id); if (!G.has(k)) G.set(k, { ids: new Set(), scales: [], forces: [] }); return G.get(k); };
+  for (const p of m.parts) get(p.id).ids.add(p.id);
+  for (const s of m.scales) if (par[s.hook.part]) get(s.hook.part).scales.push(s);
+  for (const f of m.forces) if (f.part && par[f.part]) get(f.part).forces.push(f);
+  const roped = new Set(); for (const r of m.ropes) for (const e of [r.a, r.b]) if (e.part) roped.add(find(e.part));
+  const out = [...G.values()].filter(g => g.scales.length || g.forces.length || (roped.has(find([...g.ids][0])) && [...g.ids].some(id => (partOf(m, id) || {}).type === 'block')));
+  for (const g of out) { let x0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const id of g.ids) { const q = poseOf(id), p = partOf(m, id); if (!q) continue; let ex = partExt(p), ey = ex;
+      if (p.type === 'plank') { const c = Math.abs(Math.cos(q.a || 0)), s = Math.abs(Math.sin(q.a || 0)); ex = p.L / 2 * c + p.T / 2 * s; ey = p.L / 2 * s + p.T / 2 * c; }   // 木條用實際的上下範圍，標籤才不會飄太高
+      x0 = Math.min(x0, q.x - ex); x1 = Math.max(x1, q.x + ex); y1 = Math.max(y1, q.y + ey); }
+    for (const s of g.scales) { const sg = scaleGeom(s); if (sg) { x0 = Math.min(x0, sg.hand[0]); x1 = Math.max(x1, sg.hand[0]); y1 = Math.max(y1, sg.hand[1]); } }
+    g.x0 = x0; g.x1 = x1; g.top = y1;
+    let best = null; for (const id of g.ids) { const p = partOf(m, id); if (p.type === 'block' && (!best || p.m > best.m)) best = p; } g.load = best; }
+  // 依模型裡（播放前）的位置排 A、B、C，播放中裝置移動也不會換標籤
+  const kx = g => { let s = 0, n = 0; for (const id of g.ids) { const p = partOf(m, id); if (p && p.type === 'block') { s += p.x; n++; } } if (!n) for (const id of g.ids) { const p = partOf(m, id); if (p) { s += p.x; n++; } } return n ? s / n : 0; };
+  out.sort((a, b) => kx(a) - kx(b)); out.forEach((g, i) => g.label = String.fromCharCode(65 + i));
+  return out;
+}
+function captureBase() {
+  const W = app.world, b = { y: {}, sh: {}, sd: {}, fw: {}, fd: {} };
+  for (const id in app.bodyOf) b.y[id] = app.bodyOf[id].y;
+  for (const s of W.springs) { b.sh[s.id] = s.workHook || 0; b.sd[s.id] = s.distHook || 0; }
+  for (const f of W.forces) { b.fw[f.id] = f.work || 0; b.fd[f.id] = f.dist || 0; }
+  return b;
+}
+function groupStats() {   // 每組：施力 F、施力點移動 s、作功 W、物體升高 h、位能增加 ΔU
+  const m = app.model, W = app.world, B = app.gbase;
+  return groupsOf(m).map(g => {
+    let F = 0, s = 0, Wk = 0, dU = 0, h = null;
+    for (const sc of g.scales) { F += Math.max(0, app.fAvg && app.fAvg[sc.id] || 0); const ws = W && W.springs.find(x => x.id === sc.id); if (ws && B) { s += (ws.distHook || 0) - (B.sd[sc.id] || 0); Wk += (ws.workHook || 0) - (B.sh[sc.id] || 0); } }
+    for (const f of g.forces) { const wf = W && W.forces.find(x => x.id === f.id); F += wf ? (app.fAvg[f.id] || 0) : f.mode === 'fixed' ? f.mag * KGW : 0; if (wf && B) { s += (wf.dist || 0) - (B.fd[f.id] || 0); Wk += (wf.work || 0) - (B.fw[f.id] || 0); } }
+    if (W && B) for (const id of g.ids) { const bd = app.bodyOf[id]; if (bd && B.y[id] != null) dU += bd.m * W.g * bd.gScale * (bd.y - B.y[id]); }
+    if (W && B && g.load && app.bodyOf[g.load.id]) h = app.bodyOf[g.load.id].y - B.y[g.load.id];
+    return { label: g.label, F, s, W: Wk, h, dU, load: g.load, g };
+  });
+}
+// 彈簧秤預先拉到平衡的長度：先試算一次需要多大的力，再把手把放到「原長 ＋ 力 ÷ k」的位置，裝置一開始就不會往下掉
+function prestretch(m, cap = 0) {   // cap：留多少伸長量給播放後（> 0 時學生會看到彈簧先被拉長、裝置移動，再平衡）
+  if (!m.scales.length) return; const keep = app.model; app.model = m;
+  const hookW = s => { const p = partOf(m, s.hook.part), c = Math.cos(p.a || 0), sn = Math.sin(p.a || 0); return [p.x + c * s.hook.lx - sn * s.hook.ly, p.y + sn * s.hook.lx + c * s.hook.ly]; };
+  try {
+    for (let it = 0; it < 3; it++) {
+      const { W } = buildWorld(m); for (const s of W.springs) s.mode = 'hand';
+      const acc = {}; for (let i = 0; i < 240 * 3; i++) { W.step(DT); if (i >= 240 * 2.5) for (const s of W.springs) acc[s.id] = (acc[s.id] || 0) + s.F / 120; }
+      for (const s of m.scales) { const F = Math.max(0, acc[s.id] || 0), hk = hookW(s), d = Math.hypot(s.hand[0] - hk[0], s.hand[1] - hk[1]) || 1, ux = (s.hand[0] - hk[0]) / d, uy = (s.hand[1] - hk[1]) / d, L = s.L0 + F / s.k;
+        s.hand = [hk[0] + ux * L, hk[1] + uy * L]; s._ext = F / s.k; s._u = [ux, uy]; }
+    }
+    if (cap > 0) {
+      const full = {}; for (const s of m.scales) { full[s.id] = s.hand.slice(); s._b = Math.min(cap, s._ext || 0); s.hand = [s.hand[0] - s._u[0] * s._b, s.hand[1] - s._u[1] * s._b]; }
+      // 試跑一次：省時費力的裝置（槓桿、輪軸）掛勾動一點，物體就動很多 → 留給播放後的伸長量按比例縮小，讓物體最多移動約 6 cm
+      const { W } = buildWorld(m); for (const s of W.springs) s.mode = 'hand';
+      const y0 = W.springs.map(s => s.load ? s.load.y : 0); for (let i = 0; i < 240 * 3; i++) W.step(DT);
+      W.springs.forEach((ws, i) => { const s = m.scales.find(z => z.id === ws.id); if (!s || !ws.load) return; const drop = Math.abs(ws.load.y - y0[i]);
+        if (drop > 0.06) { const b = s._b * 0.06 / drop; s.hand = [full[s.id][0] - s._u[0] * b, full[s.id][1] - s._u[1] * b]; } });
+    }
+    for (const s of m.scales) { delete s._ext; delete s._u; delete s._b; }
+  } finally { app.model = keep; }
 }
 function fitRope(r) { r.L = ropeGeomModel(app.model, r).total; }
 function fitRopesAt(partId) { for (const r of app.model.ropes) if (r.a.part === partId || r.b.part === partId) fitRope(r); }
@@ -2758,7 +2874,7 @@ function onMove(e) {
   const { s, w } = evW(e); if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, s);
   const g = app.gesture, m = app.model; app.lastW = w;
   if (!g) { if (e.pointerType === 'mouse') cv.style.cursor = app.tool !== 'select' ? 'crosshair' : (hitForce(w) || hitPart(w)) ? 'pointer' : ''; return; }
-  if (g.type === 'pinch') { if (ptrs.size < 2) return; const [a, b] = [...ptrs.values()]; app.zoom = clamp(g.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / g.d, 0.7, 3); fitView(); return; }
+  if (g.type === 'pinch') { if (ptrs.size < 2) return; const [a, b] = [...ptrs.values()]; app.zoom = clamp(g.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / g.d, 0.4, 3); fitView(); return; }
   if (g.type === 'pan') { app.panX = g.px - (s[0] - g.s0[0]) / V.s; app.panY = g.py + (s[1] - g.s0[1]) / V.s; fitView(); return; }
   if (g.type === 'grab') { if (app.world && app.world.grab) app.world.grab.target = w; return; }
   if (g.type === 'handTarget') { setHandTarget(g.id, w); return; }
@@ -3235,7 +3351,7 @@ function renderRail() {
       }
       rail.appendChild(g);
     };
-    group('內建情境', SCENES, false);
+    [...new Set(SCENES.map(s => s.sec || '內建情境'))].forEach(sec => group(sec, SCENES.filter(s => (s.sec || '內建情境') === sec), false));
     group('我的情境', app.my, true);
   } else {
     rail.appendChild(el('p', 'libtip', '點一下放到黑板上，或直接拖到想放的位置。'));
@@ -3283,7 +3399,7 @@ function updateToolbar() {
   $('#mEdit').setAttribute('aria-pressed', String(app.edit)); $('#mTeach').setAttribute('aria-pressed', String(!app.edit));
   document.body.classList.toggle('teach', !app.edit);
   $('#sceneName').textContent = sc ? sc.icon + ' ' + sc.name : '';
-  $('#playBtn').textContent = app.running ? '❚❚' : '▶'; $('#playBtn').title = app.running ? '暫停（空白鍵）' : '播放（空白鍵）';
+  $('#playBtn').innerHTML = app.running ? '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="2" width="3.4" height="12" rx="1" fill="currentColor"/><rect x="9.6" y="2" width="3.4" height="12" rx="1" fill="currentColor"/></svg>' : '▶'; $('#playBtn').title = app.running ? '暫停（空白鍵）' : '播放（空白鍵）';
   $('#playBtn').classList.toggle('on', app.running);
   $('#resetBtn').disabled = !app.world; $('#stopBtn').disabled = !app.world;
   document.querySelectorAll('#tools button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tool === app.tool)));
@@ -3512,8 +3628,10 @@ function renderSel() {
     if (sc.mode === 'speed') {
       if (!sc.v) sc.v = 0.05; if (!sc.maxDist) sc.maxDist = 0.3;
       box.appendChild(slider('手的速度', 0.01, 0.2, 0.01, () => sc.v, v => sc.v = v, v => fmt(v * 100, 0) + ' cm/s'));
-      box.appendChild(slider('手移動距離', 0.05, 0.8, 0.05, () => sc.maxDist, v => sc.maxDist = v, v => cm(v) + ' 後停住'));
-      box.appendChild(el('p', 'note', '播放時，手沿著彈簧秤的方向等速移動。物體跟上之後，彈簧伸長量固定，讀數就是等速拉動需要的力。'));
+      box.appendChild(seg('停止條件', [['hand', '手移動'], ['lift', '物體升高']], () => sc.stopBy || 'hand', v => sc.stopBy = v));
+      if ((sc.stopBy || 'hand') === 'lift') { if (!sc.liftH) sc.liftH = 0.1; box.appendChild(slider('物體升高', 0.01, 0.5, 0.01, () => sc.liftH, v => sc.liftH = v, v => cm(v) + ' 後停住')); }
+      else box.appendChild(slider('手移動距離', 0.05, 0.8, 0.05, () => sc.maxDist, v => sc.maxDist = v, v => cm(v) + ' 後停住'));
+      box.appendChild(el('p', 'note', '播放後先靜止 1 秒讓裝置穩定，再沿著彈簧秤的方向等速拉。物體跟上之後彈簧伸長量固定，讀數就是等速拉動需要的力。「物體升高」以這組裡最重的方塊為準。'));
     }
     // 拉的方向：從掛勾指向手把，和水平的角度（向上 90°、向右 0°），可以直接輸入
     { const gg = scaleGeom(sc), dirNow = () => { const g2 = scaleGeom(sc); return Math.round(Math.atan2(g2.hand[1] - g2.hook[1], g2.hand[0] - g2.hook[0]) * R2D); };
@@ -3571,19 +3689,39 @@ function renderReadout() {
   box.innerHTML = h;
   if (cf.length) $('#fixCf').onclick = () => fixConflict(cf[0]);
   // 功與能
-  if (!W) { eb.innerHTML = '<h3><span>功與能</span></h3><p class="note">按 ▶ 播放後，比較「施力作的功」和「位能、動能的變化」。</p>'; return; }
+  const grp = groupsOf(m), multi = grp.length >= 2, moving = m.scales.some(s => s.mode === 'speed') || m.forces.some(f => f.part);
+  if (!W) { eb.innerHTML = '<h3><span>' + (multi ? '分組比較' : '功與能') + '</span></h3><p class="note">' + (multi ? `畫面上有 ${grp.length} 組裝置（${grp.map(g => g.label).join('、')}）。按 ▶ 播放後，這裡會並排比較每一組的${moving ? '施力、移動距離、作功和位能增加' : '施力'}。` : '按 ▶ 播放後，比較「施力作的功」和「位能、動能的變化」。') + '</p>'; return; }
   const e = W.energy(), dU = e.U - app.e0.U, K = e.K - app.e0.K, Us = e.Us - app.e0.Us, Q = e.heat + e.damp, Wf = e.W, Wg = W.grabWork || 0;
   const ref = Math.max(Math.abs(Wf + Wg), Math.abs(dU) + Math.abs(K) + Math.abs(Us) + Q, 1e-6) * 1.1;
   const bar = (v, cls) => `<div class="track"><div class="fill ${cls}" style="width:${clamp(Math.abs(v) / ref * 100, 0, 100)}%"></div></div>`;
   const right = dU + K + Us + Q, ok = Math.abs(Wf + Wg - right) < Math.max(0.003, 0.02 * Math.abs(right));
-  eb.innerHTML = `<h3><span>功與能</span><span class="utog"><button data-ue="J" aria-pressed="${app.unitE === 'J'}">焦耳</button><button data-ue="kgw" aria-pressed="${app.unitE !== 'J'}">kgw·m</button></span></h3>
+  const totals = `<h3><span>功與能</span><span class="utog"><button data-ue="J" aria-pressed="${app.unitE === 'J'}">焦耳</button><button data-ue="kgw" aria-pressed="${app.unitE !== 'J'}">kgw·m</button></span></h3>
     <div class="elab"><span>施力所作的功 W</span><b>${fmtE(Wf)}</b></div>${bar(Wf, 'o')}
     <div class="elab"><span>重力位能變化 ΔU</span><b>${fmtE(dU)}</b></div>${bar(dU, dU < 0 ? 'gneg' : 'g')}
     <div class="elab"><span>動能 K</span><b>${fmtE(K)}</b></div>${bar(K, 'k')}
     ${W.springs.length ? `<div class="elab"><span>彈簧的彈力位能</span><b>${fmtE(Us)}</b></div>${bar(Us, 'k')}` : ''}
     ${Q > 0.0005 ? `<div class="elab"><span>${m.mu > 0 ? '摩擦與阻尼' : '阻尼'}${W.springs.length ? '（含彈簧秤振動）' : ''}變成的熱 Q</span><b>${fmtE(Q)}</b></div>${bar(Q, 'q')}` : ''}
     ${ok ? '' : `<div class="elab"><span>其他損失（碰撞、彈簧振動，變成熱）</span><b>${fmtE(Wf + Wg - right)}</b></div>${bar(Wf + Wg - right, 'q')}`}
-    <div class="verdict ${ok ? 'ok' : ''}">${ok ? `W ${Wg ? '＋手抓的功 ' : ''}＝ ΔU ＋ K${W.springs.length ? ' ＋ 彈力位能' : ''}${Q > 0.0005 ? ' ＋ Q' : ''}：${fmtE(Wf + Wg)} ＝ ${fmtE(right)}` : `物體碰撞或彈簧振動時，有一部分能量變成聲音和熱，所以 W ≠ ΔU ＋ K${Q > 0.0005 ? ' ＋ Q' : ''}。`}${Wg ? `<br><small>（用手抓物體也作了 ${fmtE(Wg)} 的功）</small>` : ''}</div>`;
+    <div class="verdict ${ok ? 'ok' : ''}">${ok ? `W ${Wg ? '＋手抓的功 ' : ''}＝ ΔU ＋ K${W.springs.length ? ' ＋ 彈力位能' : ''}${Q > 0.0005 ? ' ＋ Q' : ''}：${fmtE(Wf + Wg)} ＝ ${fmtE(right)}` : `物體碰撞或彈簧振動時，有一部分能量變成聲音和熱，所以 W ≠ ΔU ＋ K${Q > 0.0005 ? ' ＋ Q' : ''}。`}${Wg ? `<br><small>（用手抓物體也作了 ${fmtE(Wg)} 的功）</small>` : ''}</div>`;;
+  eb.innerHTML = multi ? groupTable(grp, moving) + `<details class="tot"><summary>全部合計</summary>${totals.replace(/^<h3>.*?<\/h3>/, '')}</details>` : totals;
+  const dt = eb.querySelector('details.tot'); if (dt) { dt.open = !!app.totOpen; dt.ontoggle = () => { app.totOpen = dt.open; }; }
+}
+function groupTable(grp, moving) {
+  const st = groupStats(), e2 = J => app.unitE === 'J' ? fmt(J, 2) + ' J' : fmt(J / KGW, 3) + ' kgw·m', ucm = v => v == null ? '—' : fmt(v * 100, 1) + ' cm';
+  const utog = `<span class="utog"><button data-ue="J" aria-pressed="${app.unitE === 'J'}">焦耳</button><button data-ue="kgw" aria-pressed="${app.unitE !== 'J'}">kgw·m</button></span>`;
+  let h = `<h3><span>分組比較</span>${moving ? utog : ''}</h3>`;
+  if (!app.gbase) return h + '<p class="note">裝置穩定中…（1 秒後開始等速拉）</p>';
+  if (!moving) {   // 力的比較：施力、物體重、省力倍數
+    h += `<table class="gt"><tr><th>組</th><th>施力 F</th><th>物體重</th><th>倍數</th></tr>` + st.map(r => { const wt = r.load ? r.load.m * KGW : null;
+      return `<tr><td><b class="gl">${r.label}</b></td><td>${fmtF(r.F)}</td><td>${wt ? fmtF(wt) : '—'}</td><td>${wt && r.F > 0.01 ? fmt(wt / r.F, 2) + ' 倍' : '—'}</td></tr>`; }).join('') + '</table>';
+    return h + '<p class="note">倍數 ＝ 物體重 ÷ 施力：大於 1 是省力，小於 1 是費力，等於 1 是不省力也不費力。</p>';
+  }
+  h += `<table class="gt"><tr><th>組</th><th>施力 F</th><th>移動 s</th><th>作功 W</th><th>升高 h</th><th>位能 ΔU</th></tr>` +
+    st.map(r => `<tr><td><b class="gl">${r.label}</b></td><td>${fmtF(r.F)}</td><td>${ucm(r.s)}</td><td class="o">${e2(r.W)}</td><td>${ucm(r.h)}</td><td class="g">${e2(r.dU)}</td></tr>`).join('') + '</table>';
+  const done = st.filter(r => r.h != null && r.h > 0.005);
+  if (done.length >= 2) { const okAll = done.every(r => Math.abs(r.W - r.dU) < Math.max(0.01, 0.03 * Math.abs(r.dU)));
+    h += `<div class="verdict ${okAll ? 'ok' : ''}">${okAll ? '每一組：施力作的功 W ≈ 位能增加 ΔU。越省力的組，施力點移動得越遠，<b>功並沒有減少</b>。' : '還在加速或停下中，W 和 ΔU 會有差（差的部分是動能或振動）。'}</div>`; }
+  return h + '<p class="note">s 是彈簧秤掛勾（施力點）移動的距離；W ＝ 拉力 × s，不含彈簧本身伸長所存的能量。</p>';
 }
 function renderSettings() {
   const box = $('#settings'); box.innerHTML = '<h3><span>進階設定</span><span class="sub">摩擦、阻尼、單位</span></h3>'; const m = app.model;
@@ -3742,7 +3880,7 @@ function boot() {
   cv = $('#cv'); ctx = cv.getContext('2d');
   cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove); cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
   cv.addEventListener('contextmenu', e => e.preventDefault());
-  cv.addEventListener('wheel', e => { e.preventDefault(); app.zoom = clamp((app.zoom || 1) * Math.exp(-e.deltaY * 0.0015), 0.7, 3); fitView(); }, { passive: false });
+  cv.addEventListener('wheel', e => { e.preventDefault(); app.zoom = clamp((app.zoom || 1) * Math.exp(-e.deltaY * 0.0015), 0.4, 3); fitView(); }, { passive: false });
   $('#playBtn').onclick = () => { if (app.running) pause(); else { startWorld(); } };
   $('#stepBtn').onclick = stepOnce;
   $('#resetBtn').onclick = resetWorld;
@@ -3786,10 +3924,10 @@ function boot() {
     units: () => ({ perWorld: 100, label: 'cm', decimals: 1 })
   }, { theme: 'dark', position: 'top-left', exportButton: false, colors: ['#ffffff', '#fde047', '#f87171', '#86efac', '#67e8f9', '#f0abfc', '#fdba74'] });
   loadStore();
-  const h = location.hash.slice(1); loadScene(sceneById(h) ? h : 'lever');
+  const h = location.hash.slice(1); loadScene(sceneById(h) ? h : 'lever1');
   window.addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id && id !== app.sceneId && sceneById(id)) loadScene(id); });
   fitView(); requestAnimationFrame(frame);
-  window.SMD = { app, toS, toW, V, poseOf, poseW, loadScene, startWorld, pause, simStep, partOf, forceGeom, setTool, addFromLib };
+  window.SMD = { app, SCENES, groupStats, groupsOf, toS, toW, V, poseOf, poseW, loadScene, startWorld, pause, simStep, partOf, forceGeom, setTool, addFromLib };
 }
 window.addEventListener('DOMContentLoaded', boot);
 
