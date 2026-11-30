@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V5</title>
+<title>簡單機械實驗台V6</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -319,6 +319,7 @@ body.focus .fs2{display:inline-grid}
         <button data-tool="force" type="button" title="在物體上畫力">➚</button>
         <button data-tool="rope" type="button" title="拉繩子連接兩個物件">〰</button>
         <button data-tool="pin" type="button" title="用轉軸釘把物體釘在一起或釘在黑板上">📌</button>
+        <button data-tool="multi" type="button" title="多重選取：框選整組裝置一起移動">⬚</button>
       </div>
       <div class="grp">
         <button class="ibtn mag" id="snapBtn" type="button" title="磁吸對齊格線" aria-label="磁吸對齊格線">🧲</button>
@@ -1703,6 +1704,9 @@ function addPart(m, type, x, y, props = {}) {
   }[type] || {};
   const p = Object.assign(base, d, props); m.parts.push(p); return p;
 }
+// 洞洞板（工作台）左右的範圍：比畫面寬，拖曳畫面時可以左右移動；兩端有擋板
+function benchTop(m) { return Math.max(m.H, 2.0); }   // 洞洞板高 2 m（預設畫面只看下面 1 m，可往上拖）
+function benchX(m) { return [m.X0 != null ? m.X0 : -0.8, m.X1 != null ? m.X1 : m.W + 0.8]; }
 const partOf = (m, id) => m.parts.find(p => p.id === id);
 const isBody = p => p && (p.type === 'plank' || p.type === 'block' || p.type === 'mpulley' || p.type === 'handle' || p.type === 'incline' || p.type === 'wheel');
 
@@ -1786,9 +1790,10 @@ function buildWorld(m) {
   const bodyOf = {};
   const box = (w, h) => [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
   // 桌面與左右擋板（黑板框）
-  W.add({ isStatic: true, id: 'floor', x: m.W / 2, y: -0.1, verts: box(m.W + 1, 0.2) });
-  W.add({ isStatic: true, id: 'wallL', x: -0.1, y: m.H, verts: box(0.2, m.H * 3) });
-  W.add({ isStatic: true, id: 'wallR', x: m.W + 0.1, y: m.H, verts: box(0.2, m.H * 3) });
+  const [X0, X1] = benchX(m);
+  W.add({ isStatic: true, id: 'floor', x: (X0 + X1) / 2, y: -0.1, verts: box(X1 - X0 + 1, 0.2) });
+  W.add({ isStatic: true, id: 'wallL', x: X0 - 0.1, y: m.H, verts: box(0.2, m.H * 3) });
+  W.add({ isStatic: true, id: 'wallR', x: X1 + 0.1, y: m.H, verts: box(0.2, m.H * 3) });
   for (const p of m.parts) if (p.type === 'pulley') W.add({ isStatic: true, id: p.id, x: p.x, y: p.y, r: p.r });
   for (const p of m.parts) {
     if (!isBody(p)) continue;
@@ -1845,28 +1850,43 @@ function label(str, wx, wy, o = {}) {
 
 /* ---------- 黑板與桌面 ---------- */
 function drawBench(m) {
-  const c = ctx, W = m.W, H = m.H, F = 0.035;
-  // 木框（左右兩側就是擋板）
-  c.fillStyle = '#a56a37'; rr(c, -F, -0.06, W + 2 * F, H + F + 0.06, 0.012); c.fill();
-  c.fillStyle = '#8a5528'; c.fillRect(-F, -0.06, W + 2 * F, 0.06);
-  // 黑板
-  c.fillStyle = COL.board; c.fillRect(0, 0, W, H);
-  const g = c.createRadialGradient(W * 0.4, H * 0.7, 0.1, W * 0.5, H * 0.5, W * 0.8); g.addColorStop(0, 'rgba(255,255,255,.05)'); g.addColorStop(1, 'rgba(0,0,0,.12)');
-  c.fillStyle = g; c.fillRect(0, 0, W, H);
-  // 粉筆格線：5 cm 細、25 cm 粗
-  const lw = 1 / V.s;
-  for (let x = 0; x <= W + 1e-6; x += m.grid) { const major = Math.abs(Math.round(x * 100) % 25) < 0.5; c.strokeStyle = COL.chalk + (major ? '.22)' : '.09)'); c.lineWidth = lw * (major ? 1.4 : 1); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); }
-  for (let y = 0; y <= H + 1e-6; y += m.grid) { const major = Math.abs(Math.round(y * 100) % 25) < 0.5; c.strokeStyle = COL.chalk + (major ? '.22)' : '.09)'); c.lineWidth = lw * (major ? 1.4 : 1); c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
-  // 半格虛線（2.5 cm）：磁吸也會對到這裡
+  const c = ctx, H = benchTop(m), [X0, X1] = benchX(m), lw = 1 / V.s, IN = V.inner;
+  // 只畫看得到的範圍
+  const vl = Math.max(X0, (IN.l - V.ox) / V.s - 0.05), vr = Math.min(X1, (IN.r - V.ox) / V.s + 0.05), vt = Math.min(H, (V.oy - IN.t) / V.s + 0.05);
+  // 洞洞板（綠色黑板）
+  c.fillStyle = COL.board; c.fillRect(X0, 0, X1 - X0, H);
+  const g = c.createRadialGradient(m.W * 0.4, H * 0.7, 0.1, m.W * 0.5, H * 0.5, m.W * 1.2); g.addColorStop(0, 'rgba(255,255,255,.05)'); g.addColorStop(1, 'rgba(0,0,0,.12)');
+  c.fillStyle = g; c.fillRect(X0, 0, X1 - X0, H);
+  // 粉筆格線：5 cm 細、25 cm 粗；2.5 cm 虛線
+  const st = m.grid, ix0 = Math.ceil(vl / st), ix1 = Math.floor(vr / st);
+  for (let i = ix0; i <= ix1; i++) { const x = i * st, major = i % 5 === 0; c.strokeStyle = COL.chalk + (major ? '.22)' : '.09)'); c.lineWidth = lw * (major ? 1.4 : 1); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); }
+  for (let j = 0; j * st <= vt + 1e-6; j++) { const y = j * st, major = j % 5 === 0; c.strokeStyle = COL.chalk + (major ? '.22)' : '.09)'); c.lineWidth = lw * (major ? 1.4 : 1); c.beginPath(); c.moveTo(Math.max(X0, vl), y); c.lineTo(Math.min(X1, vr), y); c.stroke(); }
   c.strokeStyle = COL.chalk + '.07)'; c.lineWidth = lw; c.setLineDash([3 * lw, 4 * lw]); c.beginPath();
-  for (let x = m.grid / 2; x <= W + 1e-6; x += m.grid) { c.moveTo(x, 0); c.lineTo(x, H); }
-  for (let y = m.grid / 2; y <= H + 1e-6; y += m.grid) { c.moveTo(0, y); c.lineTo(W, y); }
+  for (let i = ix0 - 1; i <= ix1; i++) { const x = (i + 0.5) * st; if (x < X0 || x > X1) continue; c.moveTo(x, 0); c.lineTo(x, H); }
+  for (let j = 0; (j + 0.5) * st <= vt; j++) { const y = (j + 0.5) * st; c.moveTo(Math.max(X0, vl), y); c.lineTo(Math.min(X1, vr), y); }
   c.stroke(); c.setLineDash([]);
-  // 桌面
-  c.fillStyle = '#d6a66d'; c.fillRect(-F, -0.012, W + 2 * F, 0.012);
-  c.fillStyle = 'rgba(0,0,0,.18)'; c.fillRect(0, 0, W, 0.004);
-  for (let x = 0; x <= W + 1e-6; x += 0.25) label(String(Math.round(x * 100)), x, -0.035, { px: 10.5, color: 'rgba(255,240,220,.85)', weight: 600 });
-  for (let y = 0.25; y <= H + 1e-6; y += 0.25) label(String(Math.round(y * 100)), -0.018, y, { px: 10.5, color: 'rgba(255,240,220,.85)', weight: 600 });
+  // 兩端的擋板（物體碰到就停住）
+  c.fillStyle = '#8a5528'; c.fillRect(X0 - 0.03, -0.012, 0.03, H + 0.012); c.fillRect(X1, -0.012, 0.03, H + 0.012);
+  // 桌面：東西最低只會掉到這裡
+  c.fillStyle = '#d6a66d'; c.fillRect(X0 - 0.03, -0.25, X1 - X0 + 0.06, 0.25);
+  c.fillStyle = '#c08a4f'; c.fillRect(X0 - 0.03, -0.012, X1 - X0 + 0.06, 0.012);
+  c.fillStyle = 'rgba(0,0,0,.18)'; c.fillRect(X0, 0, X1 - X0, 0.004);
+}
+// 固定在畫面上的木框與刻度（拖曳畫面時不動）
+function drawFrame(m) {
+  const c = ctx, IN = V.inner, W = V.w, Hh = V.h;
+  c.fillStyle = '#a56a37';
+  c.beginPath(); c.rect(0, 0, W, Hh); c.rect(IN.l, IN.t, IN.r - IN.l, IN.b - IN.t); c.fill('evenodd');
+  c.fillStyle = '#8a5528'; c.fillRect(0, IN.b, W, Hh - IN.b);
+  c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = 1.5; c.strokeRect(IN.l - 0.75, IN.t - 0.75, IN.r - IN.l + 1.5, IN.b - IN.t + 1.5);
+  c.font = `600 10.5px ${FONT}`; c.fillStyle = 'rgba(255,240,220,.9)'; c.textBaseline = 'middle';
+  // 下框：水平刻度（cm），跟著洞洞板移動
+  c.textAlign = 'center'; const [X0, X1] = benchX(m);
+  for (let x = Math.ceil(X0 / 0.25) * 0.25; x <= X1 + 1e-6; x += 0.25) { const sx = V.ox + x * V.s; if (sx < IN.l + 6 || sx > IN.r - 6) continue; c.fillText(String(Math.round(x * 100)), sx, (IN.b + Hh) / 2); }
+  // 左框：高度刻度（cm）
+  c.textAlign = 'center';
+  for (let y = 0.25; y <= benchTop(m) + 1e-6; y += 0.25) { const sy = V.oy - y * V.s; if (sy < IN.t + 6 || sy > IN.b - 6) continue; c.fillText(String(Math.round(y * 100)), IN.l / 2, sy); }
+  worldTf();
 }
 
 /* ---------- 元件 ---------- */
@@ -2244,7 +2264,7 @@ function simStep() {
   for (const s of W.springs) {
     if (s.mode === 'speed') {                       // 等速拉：手沿彈簧秤方向等速移動
       const M = app.model, lim = [];                  // 到桌面或擋板還能走多遠（手不會穿過去）
-      if (s.dir[1] < -1e-6) lim.push((s.hand[1] - 0.01) / -s.dir[1]); if (s.dir[0] < -1e-6) lim.push((s.hand[0] - 0.01) / -s.dir[0]); if (s.dir[0] > 1e-6) lim.push((M.W - 0.01 - s.hand[0]) / s.dir[0]);
+      if (s.dir[1] < -1e-6) lim.push((s.hand[1] - 0.01) / -s.dir[1]); const [BX0, BX1] = benchX(M); if (s.dir[0] < -1e-6) lim.push((s.hand[0] - BX0 - 0.01) / -s.dir[0]); if (s.dir[0] > 1e-6) lim.push((BX1 - 0.01 - s.hand[0]) / s.dir[0]);
       const remain = Math.max(0, Math.min(s.maxDist - s.moved, ...lim));
       s.tRun += DT; const v = Math.min(s.v * Math.min(1, s.tRun / 0.3), Math.sqrt(2 * 0.3 * remain)), step = Math.min(v * DT, remain);   // 起步、停止都平順
       if (step > 0) { s.hand = [s.hand[0] + s.dir[0] * step, s.hand[1] + s.dir[1] * step]; s.moved += step; }
@@ -2282,10 +2302,14 @@ function frame(t) {
 function fitView() {
   const st = $('#stage').getBoundingClientRect(), m = app.model;
   V.w = Math.max(200, st.width); V.h = Math.max(200, st.height); V.dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const x0 = -0.07, x1 = m.W + 0.07, y0 = -0.08, y1 = m.H + 0.05;
-  V.s = Math.min(V.w / (x1 - x0), V.h / (y1 - y0)) * (app.zoom || 1);
-  const cx = (x0 + x1) / 2 + (app.panX || 0), cy = (y0 + y1) / 2 + (app.panY || 0);
-  V.ox = V.w / 2 - cx * V.s; V.oy = V.h / 2 + cy * V.s;
+  // 木框固定在畫面四周（不跟著動）；框內是可以拖曳的洞洞板。最下面的框就是桌面的位置
+  const IN = V.inner = { l: 24, t: 12, r: V.w - 12, b: V.h - 22 }, iw = IN.r - IN.l, ih = IN.b - IN.t;
+  V.s = Math.min(iw / m.W, ih / (m.H + 0.03)) * (app.zoom || 1);
+  const [X0, X1] = benchX(m), vw = iw / V.s, vh = ih / V.s;
+  let cx = m.W / 2 + (app.panX || 0); cx = vw >= X1 - X0 ? (X0 + X1) / 2 : clamp(cx, X0 + vw / 2, X1 - vw / 2);
+  const yb = clamp(app.panY || 0, 0, Math.max(0, m.H + 0.03 - vh));   // 桌面一直貼著下框；只有放大後看不到上面時，才能往上拖   // 視窗底部看到的高度（0 = 桌面貼著下框）
+  app.panX = cx - m.W / 2; app.panY = yb;
+  V.ox = IN.l + iw / 2 - cx * V.s; V.oy = IN.b + yb * V.s;
   cv.width = Math.round(V.w * V.dpr); cv.height = Math.round(V.h * V.dpr);
 }
 
@@ -2293,6 +2317,7 @@ function fitView() {
 function draw() {
   const c = ctx, m = app.model;
   screenTf(); c.clearRect(0, 0, V.w, V.h); c.fillStyle = '#e6ebf0'; c.fillRect(0, 0, V.w, V.h);
+  const IN = V.inner; c.save(); c.beginPath(); c.rect(IN.l, IN.t, IN.r - IN.l, IN.b - IN.t); c.clip();
   worldTf(); drawBench(m);
   const sel = app.sel;
   // 繩子
@@ -2329,6 +2354,16 @@ function draw() {
   if (pv && pv.kind === 'force') { drawArrow(pv.a, pv.b, COL.force, 3.4, false); const L = Math.hypot(pv.b[0] - pv.a[0], pv.b[1] - pv.a[1]); label(fmtF(L / app.fScale * KGW), pv.b[0], pv.b[1], { px: 13, color: '#1c1917', bg: 'rgba(253,230,138,.95)', dy: -16 }); }
   if (pv && pv.kind === 'scale') drawSpringScale(pv.b, pv.a, 0.15, 0, true, '彈簧秤');
   if (pv && pv.kind === 'rope') { c.strokeStyle = COL.rope; c.lineWidth = 2.4 / V.s; c.setLineDash([5 / V.s, 4 / V.s]); c.beginPath(); pv.pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.stroke(); c.setLineDash([]); }
+  // 多重選取：選到的元件加虛線框，框選中的範圍
+  if (app.tool === 'multi') {
+    c.save(); c.setLineDash([6 / V.s, 4 / V.s]); c.strokeStyle = COL.sel; c.lineWidth = 2 / V.s;
+    for (const id of (app.msel || [])) { const p = partOf(m, id); if (!p) continue; const q = poseOf(id), poly = polyOf(p);
+      if (poly) { c.save(); c.translate(q.x, q.y); c.rotate(q.a || 0); c.beginPath(); poly.forEach((v, i) => { const k = 1 + 0.012 / Math.max(0.02, Math.hypot(v[0], v[1])); i ? c.lineTo(v[0] * k, v[1] * k) : c.moveTo(v[0] * k, v[1] * k); }); c.closePath(); c.stroke(); c.restore(); }
+      else { const r = p.type === 'wheel' ? p.R : p.type === 'pivot' ? 0.018 : p.type === 'handle' ? 0.02 : p.r; circ(c, q.x, q.y, r + 0.012); c.stroke(); } }
+    const gb = app.gesture && app.gesture.type === 'band' ? app.gesture : null;
+    if (gb) { c.fillStyle = 'rgba(103,232,249,.12)'; c.fillRect(gb.a[0], gb.a[1], gb.b[0] - gb.a[0], gb.b[1] - gb.a[1]); c.strokeRect(gb.a[0], gb.a[1], gb.b[0] - gb.a[0], gb.b[1] - gb.a[1]); }
+    c.restore();
+  }
   // 拉繩子、選取繩子時，標出每個滑輪圓周上的 8 個接點
   const gg = app.gesture;
   if (!app.world && (app.tool === 'rope' || (sel && sel.kind === 'rope') || (gg && (gg.type === 'drawRope' || gg.type === 'ropeMid' || gg.type === 'ropeEnd')))) {
@@ -2342,9 +2377,10 @@ function draw() {
     if (hot && !hotC) { c.fillStyle = '#facc15'; c.strokeStyle = '#78350f'; c.lineWidth = 1.6 / V.s; circ(c, hot.p[0], hot.p[1], 0.008); c.fill(); c.stroke(); }
   }
   if (pv && pv.snap) { c.strokeStyle = '#86efac'; c.lineWidth = 2 / V.s; circ(c, pv.snap[0], pv.snap[1], 0.012); c.stroke(); }
+  c.restore(); screenTf(); drawFrame(m);
   // 時間與提示
   screenTf();
-  if (!app.world && !app.capturing && m.forces.length && app.tool === 'select') label('按 ▶ 開始', m.W / 2, m.H - 0.04, { px: 13, color: '#ecfdf5', bg: 'rgba(0,0,0,.35)' });
+  if (!app.world && !app.capturing && m.forces.length && app.tool === 'select') label('按 ▶ 開始', ...toW((V.inner.l + V.inner.r) / 2, V.inner.t + 20), { px: 13, color: '#ecfdf5', bg: 'rgba(0,0,0,.35)' });
   sketch && sketch.redraw();
 }
 function pinWorld(j) { return poseW(j.a, j.la); }
@@ -2578,6 +2614,14 @@ function onDown(e) {
     app.preview = { kind: 'rope', pts: [st.w, st.w], snap: st.w }; return;
   }
   if (app.tool === 'pin') { if (app.running) pause(); bake(); placePin(w); return; }
+  if (app.tool === 'multi') {   // 多重選取：框選或點選多個元件，拖曳其中一個就整組一起移動
+    if (app.running) pause(); bake();
+    const p = hitPart(w), ms = app.msel || (app.msel = new Set());
+    if (p && !app.edit && p.lock) { toast('這個元件已被老師鎖定'); return; }
+    if (p && ms.has(p.id)) { app.gesture = { type: 'mmove', start: w, moved: false, orig: msnap() }; return; }
+    if (p) { ms.add(p.id); app.gesture = { type: 'mmove', start: w, moved: false, orig: msnap(), added: p.id }; renderPanel(); return; }
+    app.gesture = { type: 'band', a: w, b: w }; return;
+  }
   // 選取工具
   const re = ropeEndHit(w);
   if (re) { app.gesture = { type: 'ropeEnd', id: re.r.id, end: re.end, moved: false }; return; }
@@ -2639,6 +2683,12 @@ function onMove(e) {
     return;
   }
   if (g.type === 'scaleHook') { const s = m.scales.find(x => x.id === g.id); const p = hitPart(w, isBody); app.preview = { kind: 'snap', snap: p ? snapOnBody(w, p).w : null }; s._drag = w; return; }
+  if (g.type === 'band') { g.b = w; return; }
+  if (g.type === 'mmove') {
+    let dx = w[0] - g.start[0], dy = w[1] - g.start[1]; if (!g.moved && Math.hypot(dx, dy) < px(4)) return; g.moved = true;
+    if (app.snap) { const st = m.grid / 2; dx = Math.round(dx / st) * st; dy = Math.round(dy / st) * st; }   // 整組一起以半格移動，相對位置不變
+    mapply(g.orig, dx, dy); extendRopes(); return;
+  }
   if (g.type === 'ropeMid') {
     if (Math.hypot(w[0] - g.start[0], w[1] - g.start[1]) > px(6)) g.moved = true; if (!g.moved) return;
     const r = m.ropes.find(x => x.id === g.id), pts = ropeNodePts(r), i = g.via != null ? g.via : g.seg, j = g.via != null ? g.via + 2 : g.seg + 1;
@@ -2682,7 +2732,7 @@ function onMove(e) {
     if (PART_INFO[p0.type].board) {
       const p = partOf(m, g.id), rx = p0.x + dx, ry = p0.y + dy;
       if (app.snap && p.type === 'pulley') { p.x = snapCenter(rx, p.r); p.y = snapCenter(ry, p.r); } else { p.x = gridSnap(rx); p.y = gridSnap(ry); }
-      p.x = clamp(p.x, 0.02, m.W - 0.02); p.y = clamp(p.y, 0.02, m.H - 0.02);
+      { const [X0, X1] = benchX(m); p.x = clamp(p.x, X0 + 0.02, X1 - 0.02); } p.y = clamp(p.y, 0.02, benchTop(m) - 0.02);
       const ddx = p.x - p0.x, ddy = p.y - p0.y; for (const o of g.carry) { const q = partOf(m, o.id); q.x = o.x + ddx; q.y = o.y + ddy; }
     } else if (g.piv) {      // 套在轉軸上：繞轉軸旋轉
       const c = g.piv.at, a0 = Math.atan2(g.start[1] - c[1], g.start[0] - c[0]), a1 = Math.atan2(w[1] - c[1], w[0] - c[0]);
@@ -2723,6 +2773,13 @@ function onUp(e) {
     const p = hitPart(w, isBody); if (p) { const sp = snapOnBody(w, p); s.hook = { part: p.id, lx: sp.l[0], ly: sp.l[1] }; commit(); toast('掛勾已改接'); }
     renderPanel(); return;
   }
+  if (g.type === 'band') {
+    const x0 = Math.min(g.a[0], g.b[0]), x1 = Math.max(g.a[0], g.b[0]), y0 = Math.min(g.a[1], g.b[1]), y1 = Math.max(g.a[1], g.b[1]);
+    if (x1 - x0 < px(6) && y1 - y0 < px(6)) { app.msel = new Set(); renderPanel(); return; }   // 點空白處：取消選取
+    app.msel = new Set(m.parts.filter(p => { const q = poseOf(p.id); return q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1 && (app.edit || !p.lock); }).map(p => p.id));
+    app.mbox = [x0, y0, x1, y1]; renderPanel(); if (app.msel.size) toast(`已選取 ${app.msel.size} 個元件：拖曳其中任何一個，整組一起移動`); return;
+  }
+  if (g.type === 'mmove') { if (g.moved) commit(); else if (!g.added && g.orig) { app.msel.delete(hitPart(g.start).id); renderPanel(); } return; }
   if (g.type === 'ropeMid') {
     app.preview = null; if (!g.moved) return;
     const r = m.ropes.find(x => x.id === g.id), t = g.tgt;
@@ -2803,7 +2860,7 @@ function wheelToPivot(wh) {
 function bottomY(p) { const V = (polyOf(p) || []).map(l => pW(p, l[0], l[1])); return Math.min(...V.map(v => v[1])); }
 function settle(p) {
   const m = app.model;
-  if (p.type === 'incline') { p.a = 0; p.y = p.H / 3; p.x = clamp(p.x, p.base / 2, m.W - p.base / 2); return; }
+  if (p.type === 'incline') { p.a = 0; p.y = p.H / 3; { const [X0, X1] = benchX(m); p.x = clamp(p.x, X0 + p.base / 2, X1 - p.base / 2); } return; }
   if (!app.snap) { const b = bottomY(p); if (b < 0) p.y -= b; return; }
   for (const inc of m.parts) {
     if (inc.type !== 'incline' || inc === p) continue;
@@ -2882,19 +2939,49 @@ function placePin(w) {
 /* ---------- 新增、刪除 ---------- */
 function addFromLib(type, w) {
   stopWorldIfAny(); const m = app.model;
-  let x = w ? w[0] : m.W / 2 + (Math.random() - 0.5) * 0.3, y = w ? w[1] : m.H * 0.6;
+  const vc = toW(V.w / 2, V.h / 2); let x = w ? w[0] : vc[0] + (Math.random() - 0.5) * 0.3, y = w ? w[1] : m.H * 0.6;   // 沒指定位置：放在目前畫面的中間
+  const [BX0, BX1] = benchX(m);
   if (PART_INFO[type].board) { x = gridSnap(x); y = gridSnap(y); }
   if (type === 'pulley' || type === 'mpulley') { x = snapCenter(x, 0.025); y = snapCenter(y, 0.025); }
   if (type === 'block' && !w) y = 0.05;
-  const p = addPart(m, type, clamp(x, 0.05, m.W - 0.05), clamp(y, 0.03, m.H - 0.03));
+  const p = addPart(m, type, clamp(x, BX0 + 0.05, BX1 - 0.05), clamp(y, 0.03, benchTop(m) - 0.03));
   if (type === 'incline') settle(p);
   if (type === 'block' && w) settle(p);
   if (type === 'wheel') wheelToPivot(p);
-  if (type === 'plank') { p.x = clamp(p.x, p.L / 2, m.W - p.L / 2); const t = pivotUnder(p); if (t) { p.x += t.pv.x - t.w[0]; p.y += t.pv.y - t.w[1]; m.pins.push({ id: uid(m, 'j'), a: p.id, la: t.l, b: t.pv.id, lb: [0, 0] }); } }
+  if (type === 'plank') { p.x = clamp(p.x, BX0 + p.L / 2, BX1 - p.L / 2); const t = pivotUnder(p); if (t) { p.x += t.pv.x - t.w[0]; p.y += t.pv.y - t.w[1]; m.pins.push({ id: uid(m, 'j'), a: p.id, la: t.l, b: t.pv.id, lb: [0, 0] }); } }
   app.sel = { kind: 'part', id: p.id }; commit(); renderPanel();
 }
 function stopWorldIfAny() { if (app.world) { if (app.running) pause(); bake(); } }
+// 多重選取：記下整組的原始位置（元件、黑板上的繩子固定端、彈簧秤手把、沒接觸物體的力）
+function msnap() {
+  const m = app.model, ids = app.msel || new Set(), box = app.mbox;
+  const inBox = (x, y) => box && x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3];
+  const touches = r => [r.a.part, r.b.part].concat(r.via.map(v => v.part)).some(id => ids.has(id));
+  return {
+    parts: m.parts.filter(p => ids.has(p.id)).map(p => ({ p, x: p.x, y: p.y })),
+    ends: m.ropes.flatMap(r => ['a', 'b'].filter(k => !r[k].part && (inBox(r[k].wx, r[k].wy) || touches(r))).map(k => ({ e: r[k], x: r[k].wx, y: r[k].wy }))),
+    hands: m.scales.filter(s => ids.has(s.hook.part)).map(s => ({ s, x: s.hand[0], y: s.hand[1] })),
+    loose: m.forces.filter(f => !f.part && inBox(f.wx, f.wy)).map(f => ({ f, x: f.wx, y: f.wy })),
+    box0: box ? box.slice() : null
+  };
+}
+function mapply(o, dx, dy) {
+  for (const q of o.parts) { q.p.x = q.x + dx; q.p.y = q.y + dy; }
+  for (const q of o.ends) { q.e.wx = q.x + dx; q.e.wy = q.y + dy; }
+  for (const q of o.hands) q.s.hand = [q.x + dx, q.y + dy];
+  for (const q of o.loose) { q.f.wx = q.x + dx; q.f.wy = q.y + dy; }
+  if (app.mbox && o.box0) app.mbox = [o.box0[0] + dx, o.box0[1] + dy, o.box0[2] + dx, o.box0[3] + dy];
+}
+function deleteMulti() {
+  const m = app.model, ids = app.msel; if (!ids || !ids.size) return;
+  stopWorldIfAny();
+  m.parts = m.parts.filter(p => !ids.has(p.id)); m.pins = m.pins.filter(j => !ids.has(j.a) && !ids.has(j.b));
+  m.ropes = m.ropes.filter(r => !ids.has(r.a.part) && !ids.has(r.b.part)); m.ropes.forEach(r => r.via = r.via.filter(v => !ids.has(v.part)));
+  m.forces = m.forces.filter(f => !ids.has(f.part)); m.scales = m.scales.filter(x => !ids.has(x.hook.part));
+  toast(`已刪除 ${ids.size} 個元件`); app.msel = new Set(); app.mbox = null; commit(); renderPanel();
+}
 function deleteSel() {
+  if (app.tool === 'multi' && app.msel && app.msel.size) { deleteMulti(); return; }
   const s = app.sel; if (!s) return; const m = app.model;
   if (!app.edit && s.kind === 'part' && partOf(m, s.id) && partOf(m, s.id).lock) { toast('這個元件已被老師鎖定'); return; }
   stopWorldIfAny();
@@ -2912,7 +2999,7 @@ function deleteSel() {
 }
 function duplicateSel() {
   const s = app.sel; if (!s || s.kind !== 'part') return; stopWorldIfAny(); const m = app.model, p = partOf(m, s.id);
-  const c = deep(p); c.id = uid(m); c.x = Math.min(m.W - 0.05, c.x + 0.1); if (!PART_INFO[c.type].board) c.y = Math.min(m.H - 0.05, c.y + 0.05);
+  const c = deep(p); c.id = uid(m); c.x = Math.min(benchX(m)[1] - 0.05, c.x + 0.1); if (!PART_INFO[c.type].board) c.y = Math.min(m.H - 0.05, c.y + 0.05);
   m.parts.push(c); app.sel = { kind: 'part', id: c.id }; commit(); renderPanel();
 }
 
@@ -2929,8 +3016,7 @@ function currentModelCopy() {
 }
 function snapThumb() {
   const keep = app.sel, kp = app.preview; app.sel = null; app.preview = null; app.capturing = true; draw();
-  const m = app.model, a = toS(-0.05, m.H + 0.05), z = toS(m.W + 0.05, -0.075);      // 只取工作台範圍
-  const x0 = Math.max(0, a[0]), y0 = Math.max(0, a[1]), x1 = Math.min(V.w, z[0]), y1 = Math.min(V.h, z[1]), cw = x1 - x0, ch = y1 - y0;
+  const x0 = 0, y0 = 0, x1 = V.w, y1 = V.h, cw = x1 - x0, ch = y1 - y0;   // 整個工作台（含固定的木框）
   const W = 720, s = W / cw, H = Math.round(ch * s), off = document.createElement('canvas'); off.width = W; off.height = H;
   const c = off.getContext('2d'); c.drawImage(cv, x0 * V.dpr, y0 * V.dpr, cw * V.dpr, ch * V.dpr, 0, 0, W, H);
   if (sketch) { c.setTransform(s, 0, 0, s, -x0 * s, -y0 * s); try { sketch.drawTo(c); } catch (e) {} }
@@ -3035,9 +3121,11 @@ function libDrag(e, type) {
 }
 
 /* ---------- 工具列 ---------- */
-function setTool(t) { app.tool = t; app.preview = null; updateToolbar(); const hint = { scale: '從物體上拖出彈簧秤：起點是掛勾，放開的地方是手拉的位置', force: '在物體上拖曳畫出箭頭：起點是施力點，長度是力的大小', rope: '從一個接點拖到另一個接點；經過滑輪會自動繞過', pin: '點在兩個物體重疊處把它們釘在一起；只點到一個物體就釘在黑板上' }[t]; if (hint) toast(hint); }
+function setTool(t) { if (t !== 'multi') { app.msel = new Set(); app.mbox = null; } app.tool = t; app.preview = null; updateToolbar(); renderSel(); const hint = { scale: '從物體上拖出彈簧秤：起點是掛勾，放開的地方是手拉的位置', force: '在物體上拖曳畫出箭頭：起點是施力點，長度是力的大小', rope: '從一個接點拖到另一個接點；經過滑輪會自動繞過', pin: '點在兩個物體重疊處把它們釘在一起；只點到一個物體就釘在黑板上', multi: '在空白處拖一個框選取整組裝置，或逐一點選元件；拖曳選到的任一個元件，整組一起移動' }[t]; if (hint) toast(hint); }
 function updateDelBtn() {
-  const b = $('#delBtn'); if (!b) return; const s = app.sel, it = s && findSel(s);
+  const b = $('#delBtn'); if (!b) return;
+  if (app.tool === 'multi') { const n = app.msel ? app.msel.size : 0; b.disabled = !n; b.title = n ? `刪除選取的 ${n} 個元件（Delete）` : '刪除：先框選元件'; return; }
+  const s = app.sel, it = s && findSel(s);
   const locked = it && s.kind === 'part' && it.lock && !app.edit;
   b.disabled = !it || !!locked;
   const nm = !it ? '' : s.kind === 'part' ? (PART_INFO[it.type] ? PART_INFO[it.type].name : '元件') : { force: '力', rope: '繩子', pin: '轉軸釘', scale: '彈簧秤' }[s.kind] || '';
@@ -3176,7 +3264,19 @@ function snapIO() {
 }
 function renderSel() {
   updateDelBtn();
-  const box = $('#selbox'); box.innerHTML = ''; const s = app.sel, it = s && findSel(s); box.hidden = !it; if (!it) return;
+  const box = $('#selbox'); box.innerHTML = '';
+  if (app.tool === 'multi') {
+    const n = app.msel ? app.msel.size : 0; box.hidden = !n; if (!n) return;
+    const names = {}; for (const id of app.msel) { const p = partOf(app.model, id); if (p) names[PART_INFO[p.type].name] = (names[PART_INFO[p.type].name] || 0) + 1; }
+    box.appendChild(el('h3', null, `<span>⬚ 多重選取</span><span class="sub">${n} 個元件</span>`));
+    box.appendChild(el('p', 'note', Object.entries(names).map(([k, v]) => `${k} ×${v}`).join('、')));
+    box.appendChild(el('p', 'note', '拖曳選到的任一個元件，整組（連同繩子、力、彈簧秤）一起移動；開啟磁吸時以半格移動。點元件可以加入或移出；點空白處取消選取。'));
+    const row = el('div', 'btnrow');
+    const c0 = el('button', 'btn', '取消選取'); c0.type = 'button'; c0.onclick = () => { app.msel = new Set(); app.mbox = null; renderPanel(); }; row.appendChild(c0);
+    const x = el('button', 'btn danger', '刪除這些元件'); x.type = 'button'; x.onclick = deleteMulti; row.appendChild(x);
+    box.appendChild(row); return;
+  }
+  const s = app.sel, it = s && findSel(s); box.hidden = !it; if (!it) return;
   const m = app.model;
   if (s.kind === 'part') {
     const p = it, info = PART_INFO[p.type];
@@ -3251,7 +3351,7 @@ function renderSel() {
     // 拉的方向：從掛勾指向手把，和水平的角度（向上 90°、向右 0°），可以直接輸入
     { const gg = scaleGeom(sc), dirNow = () => { const g2 = scaleGeom(sc); return Math.round(Math.atan2(g2.hand[1] - g2.hook[1], g2.hand[0] - g2.hook[0]) * R2D); };
       const setDir = deg => { stopWorldIfAny(); const g2 = scaleGeom(sc), L = Math.hypot(g2.hand[0] - g2.hook[0], g2.hand[1] - g2.hook[1]), a = deg * D2R;
-        sc.hand = [clamp(g2.hook[0] + Math.cos(a) * L, 0.01, m.W - 0.01), clamp(g2.hook[1] + Math.sin(a) * L, 0.01, m.H - 0.01)]; };
+        const [BX0, BX1] = benchX(m); sc.hand = [clamp(g2.hook[0] + Math.cos(a) * L, BX0 + 0.01, BX1 - 0.01), clamp(g2.hook[1] + Math.sin(a) * L, 0.01, benchTop(m) - 0.01)]; };
       if (gg) {
         const w = el('div', 'ctl'), lab = el('div', 'lab', '<span>拉的方向</span>'), num = el('input', 'num'); num.type = 'number'; num.min = -180; num.max = 180; num.step = 1; num.value = dirNow();
         const inp = el('input'); inp.type = 'range'; inp.min = -180; inp.max = 180; inp.step = 1; inp.value = dirNow();
@@ -3442,7 +3542,7 @@ function boot() {
   document.querySelectorAll('#tools button').forEach(b => b.onclick = () => setTool(app.tool === b.dataset.tool && b.dataset.tool !== 'select' ? 'select' : b.dataset.tool));
   $('#speedBtn').onclick = () => { app.speed = app.speed === 1 ? 0.5 : app.speed === 0.5 ? 0.25 : 1; updateToolbar(); };
   $('#snapBtn').onclick = () => { app.snap = !app.snap; updateToolbar(); toast(app.snap ? '磁吸：開（對齊 5 cm 格線與刻度）' : '磁吸：關（可以任意擺放）'); };
-  $('#delBtn').onclick = () => { if (app.sel) deleteSel(); };
+  $('#delBtn').onclick = () => { if (app.sel || (app.tool === 'multi' && app.msel && app.msel.size)) deleteSel(); };
   $('#undoBtn').onclick = () => undo(-1); $('#redoBtn').onclick = () => undo(1);
   $('#viewBtn').onclick = () => { app.zoom = 1; app.panX = 0; app.panY = 0; fitView(); };
   $('#helpBtn').onclick = helpBox;
@@ -3460,7 +3560,7 @@ function boot() {
     if (e.code === 'Space') { e.preventDefault(); $('#playBtn').click(); return; }
     if (!mod && k === 'p') { takeSnapshot(); return; }
     if (mod && (k === 'z' || k === 'y')) { e.preventDefault(); undo(k === 'y' || e.shiftKey ? 1 : -1); return; }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && app.sel) { e.preventDefault(); deleteSel(); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (app.sel || (app.tool === 'multi' && app.msel && app.msel.size))) { e.preventDefault(); deleteSel(); return; }
     if (e.key === 'Escape') { if (app.tool !== 'select') setTool('select'); else if (app.sel) { app.sel = null; renderPanel(); } }
   });
   initLayout();
