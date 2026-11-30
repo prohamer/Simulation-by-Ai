@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V11</title>
+<title>簡單機械實驗台V12</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -289,6 +289,14 @@ body.focus .fs2{display:inline-grid}
 @media (pointer:coarse){.toolbar .seg{height:40px}.toolbar .seg button{height:36px}.toolbar .ibtn,.toolbar .btn{height:40px}}
 .toolbar .grp{margin:0}
 
+/* 觸控方向鍵圓盤（右下角） */
+.dpad{position:absolute;right:22px;bottom:34px;z-index:20;width:150px;height:150px;border-radius:50%;background:rgba(15,23,42,.72);box-shadow:0 8px 24px rgba(0,0,0,.35);
+  display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr 1fr 1fr;padding:8px;touch-action:none;-webkit-user-select:none;user-select:none}
+.dpad button{border:0;background:transparent;color:#e2e8f0;font-size:20px;cursor:pointer;border-radius:50%;touch-action:none}
+.dpad button:active{background:rgba(103,232,249,.35);color:#fff}
+.dp-u{grid-column:2;grid-row:1}.dp-l{grid-column:1;grid-row:2}.dp-r{grid-column:3;grid-row:2}.dp-d{grid-column:2;grid-row:3}
+.dpad .dp-c{grid-column:2;grid-row:2;background:rgba(255,255,255,.12);font-size:13px;font-weight:800;color:#fde68a}
+
 </style>
 </head>
 <body>
@@ -335,6 +343,13 @@ body.focus .fs2{display:inline-grid}
       <canvas id="cv"></canvas>
       <div id="toast" hidden></div>
       <div id="flash"></div>
+      <div id="dpad" class="dpad" hidden aria-label="方向鍵微調">
+        <button type="button" class="dp-u" data-d="0,1" aria-label="往上">▲</button>
+        <button type="button" class="dp-l" data-d="-1,0" aria-label="往左">◀</button>
+        <button type="button" class="dp-c" aria-label="切換移動距離">0.5</button>
+        <button type="button" class="dp-r" data-d="1,0" aria-label="往右">▶</button>
+        <button type="button" class="dp-d" data-d="0,-1" aria-label="往下">▼</button>
+      </div>
     </section>
   </main>
   <aside class="panel" id="panel" aria-label="面板">
@@ -3000,6 +3015,26 @@ function addFromLib(type, w) {
   if (type === 'plank') { p.x = clamp(p.x, BX0 + p.L / 2, BX1 - p.L / 2); const t = pivotUnder(p); if (t) { p.x += t.pv.x - t.w[0]; p.y += t.pv.y - t.w[1]; m.pins.push({ id: uid(m, 'j'), a: p.id, la: t.l, b: t.pv.id, lb: [0, 0] }); } }
   app.sel = { kind: 'part', id: p.id }; commit(); renderPanel();
 }
+// 方向鍵微調：選取的元件（連同釘在一起的物體）、多重選取的整組、彈簧秤手把、沒接觸物體的力
+function nudge(dx, dy) {
+  const m = app.model;
+  // 原本拉直的繩子，微調後仍保持拉直（不會因為來回移動變鬆）
+  const taut = () => m.ropes.filter(r => r.L - ropeGeomModel(m, r).total < 0.002), refit = list => { list.forEach(fitRope); extendRopes(); };
+  if (app.tool === 'multi' && app.msel && app.msel.size) { stopWorldIfAny(); const tt = taut(); mapply(msnap(), dx, dy); refit(tt); commit(); return true; }
+  const tt0 = taut();
+  const s = app.sel; if (!s) return false;
+  if (s.kind === 'part') {
+    const p = partOf(m, s.id); if (!p) return false;
+    if (!app.edit && p.lock) { toast('這個元件已被老師鎖定'); return true; }
+    stopWorldIfAny();
+    let ids = PART_INFO[p.type].board ? [p.id] : groupOf(p.id);
+    if (PART_INFO[p.type].board) for (const j of m.pins) if (j.b === p.id) ids = ids.concat(groupOf(j.a));
+    for (const id of new Set(ids)) { const q = partOf(m, id); q.x += dx; q.y = Math.max(q.type === 'block' ? q.h / 2 : 0.005, q.y + dy); }
+  } else if (s.kind === 'scale') { const sc = m.scales.find(x => x.id === s.id); if (!sc) return false; stopWorldIfAny(); sc.hand = [sc.hand[0] + dx, sc.hand[1] + dy]; }
+  else if (s.kind === 'force') { const f = m.forces.find(x => x.id === s.id); if (!f || f.part) return false; stopWorldIfAny(); f.wx += dx; f.wy += dy; }
+  else return false;
+  refit(tt0); commit(); renderPanel(true); return true;
+}
 function stopWorldIfAny() { if (app.world) { if (app.running) pause(); bake(); } }
 // 多重選取：記下整組的原始位置（元件、黑板上的繩子固定端、彈簧秤手把、沒接觸物體的力）
 function msnap() {
@@ -3522,6 +3557,23 @@ function renderSettings() {
   box.appendChild(toggle('計入木條的重量', () => m.leverWeight, v => m.leverWeight = v));
   box.appendChild(seg('力的單位', [['kgw', 'kgw'], ['N', 'N']], () => app.unitF, v => { app.unitF = v; }));
   box.appendChild(seg('箭頭比例', [[0.05, '1 kgw = 5 cm'], [0.1, '10 cm'], [0.2, '20 cm']], () => app.fScale, v => { app.fScale = v; }));
+  { const l = el('label', 'tog'), c = el('input'); c.type = 'checkbox'; c.checked = !!loadUI().dpad;
+    c.onchange = () => { const u = loadUI(); u.dpad = c.checked; saveUI(u); $('#dpad').hidden = !c.checked; };
+    l.append(c, document.createTextNode('顯示觸控方向鍵（右下角，微調位置用）')); box.appendChild(l); }
+  box.appendChild(el('p', 'note', '先選取元件，再按方向鍵：每次移動 0.5 cm；鍵盤按住 Shift、或方向鍵盤中間切換成 2.5 cm，一次移動半格。'));
+}
+// 觸控方向鍵圓盤
+function initDpad() {
+  const d = $('#dpad'); d.hidden = !loadUI().dpad; let big = false, timer = 0, rep = 0;
+  const stepBtn = d.querySelector('.dp-c'), upd = () => { stepBtn.textContent = big ? '2.5' : '0.5'; stepBtn.title = `每次移動 ${big ? 2.5 : 0.5} cm（點一下切換）`; };
+  stepBtn.onclick = () => { big = !big; upd(); }; upd();
+  const stop = () => { clearTimeout(timer); clearInterval(rep); };
+  d.querySelectorAll('[data-d]').forEach(b => {
+    b.addEventListener('pointerdown', e => { e.preventDefault(); const [x, y] = b.dataset.d.split(',').map(Number), st = big ? 0.025 : 0.005;
+      const go = () => { if (!nudge(x * st, y * st)) { toast('先點選要移動的元件'); stop(); } }; go();
+      timer = setTimeout(() => { rep = setInterval(go, 70); }, 380); });   // 按住會連續移動
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => b.addEventListener(t, stop));
+  });
 }
 /* ---------- 版面：左右收合、卡片收合 ---------- */
 const UI_KEY = 'sm-bench-ui-v1';
@@ -3661,13 +3713,17 @@ function boot() {
     if (!$('#modal').hidden) { if (e.key === 'Escape') $('#modal').hidden = true; else if (snapViewer.key && $('#modal .viewer')) snapViewer.key(e); return; }
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (e.code === 'Space') { e.preventDefault(); $('#playBtn').click(); return; }
+    if (e.key.startsWith('Arrow') && !mod) {   // 方向鍵微調：0.5 cm；按住 Shift 一次半格 2.5 cm
+      const st = e.shiftKey ? 0.025 : 0.005, d = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, st], ArrowDown: [0, -st] }[e.key];
+      if (d && nudge(d[0], d[1])) { e.preventDefault(); return; }
+    }
     if (!mod && k === 'p') { takeSnapshot(); return; }
     if (mod && (k === 'z' || k === 'y')) { e.preventDefault(); undo(k === 'y' || e.shiftKey ? 1 : -1); return; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && (app.sel || (app.tool === 'multi' && app.msel && app.msel.size))) { e.preventDefault(); deleteSel(); return; }
     if (e.key === 'Escape' && app.placing) { app.placing = null; renderPanel(); toast('已取消複製'); return; }
     if (e.key === 'Escape') { if (app.tool !== 'select') setTool('select'); else if (app.sel) { app.sel = null; renderPanel(); } }
   });
-  initLayout();
+  initLayout(); initDpad();
   new ResizeObserver(() => fitView()).observe($('#stage'));
   sketch = SketchLayer.create(cv, {
     toWorld: (sx, sy) => { const w = toW(sx, sy); return { x: w[0], y: w[1] }; },
