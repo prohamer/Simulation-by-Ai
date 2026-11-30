@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V16</title>
+<title>簡單機械實驗台V17</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -2360,8 +2360,9 @@ function draw() {
   const IN = V.inner; c.save(); c.beginPath(); c.rect(IN.l, IN.t, IN.r - IN.l, IN.b - IN.t); c.clip();
   worldTf(); drawBench(m);
   const sel = app.sel;
-  // 繩子
-  for (const r of m.ropes) {
+  // 繩子（捲在輪軸上的繩子要畫在輪子前面，所以放到元件之後再畫）
+  const hasWind = r => !!(r.a.wind || r.b.wind);
+  const drawRopeItem = r => {
     const nodes = ropeNodes(m, r, app.world ? app.bodyOf : null), G = Phys.ropeGeom({ nodes });
     const T = app.world ? app.tAvg[r.id] : null;
     const wr = app.world && app.world.ropes.find(x => x.id === r.id), isSel = sel && sel.kind === 'rope' && sel.id === r.id;
@@ -2373,11 +2374,13 @@ function draw() {
       // 角度標在繩子端點那一頭（不擠在滑輪旁）；兩頭都是滑輪時標在較低的一頭
       const n = G.segs.length; let atT1 = i === 0 ? true : i === n - 1 ? false : s.T1[1] <= s.T2[1]; if (n === 1) atT1 = s.T1[1] <= s.T2[1];
       drawAngleMark(atT1 ? s.T1 : s.T2, atT1 ? s.u : [-s.u[0], -s.u[1]]); });
-  }
+  };
+  for (const r of m.ropes) if (!hasWind(r)) drawRopeItem(r);
   // 元件：黑板元件在下，物體在上
   const order = ['pulley', 'pivot', 'incline', 'wheel', 'plank', 'block', 'mpulley', 'handle'];
   const parts = m.parts.slice().sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
   for (const p of parts) drawPart(p, poseOf(p.id), sel && sel.kind === 'part' && sel.id === p.id);
+  for (const r of m.ropes) if (hasWind(r)) drawRopeItem(r);
   // 轉軸釘
   for (const j of m.pins) drawPin(pinWorld(j), sel && sel.kind === 'pin' && sel.id === j.id);
   // 彈簧秤
@@ -2549,6 +2552,25 @@ function setRopeLength(r, L) {
     if (total - L <= 1e-4) break;
   }
   r.L = Math.max(total, L); return total - L <= 1e-3;
+}
+// 改變輪軸半徑：捲在上面的繩子跟著換到新半徑，另一端（拉環、物體、彈簧秤手把）跟著平移，繩子保持原來的方向
+function resizeWheel(p, R, r) {
+  const m = app.model, oldR = p.R, oldr = p.r, items = [];
+  for (const rp of m.ropes) for (const k of ['a', 'b']) { const e = rp[k]; if (e.part !== p.id || !e.wind) continue;
+    const G = ropeGeomModel(m, rp), T0 = k === 'a' ? G.segs[0].T1 : G.segs[G.segs.length - 1].T2; items.push({ rp, k, e, T0, onAxle: Math.abs(e.r - oldr) < Math.abs(e.r - oldR) }); }
+  p.R = R; p.r = r;
+  for (const it of items) {
+    const r0 = it.e.r; it.e.r = it.onAxle ? r : R;
+    const c = poseOf(p.id), nx = (it.T0[0] - c.x) / r0, ny = (it.T0[1] - c.y) / r0, dx = nx * (it.e.r - r0), dy = ny * (it.e.r - r0);   // 切點沿半徑方向外移，繩子方向不變
+    const o = it.rp[it.k === 'a' ? 'b' : 'a'];
+    if (!o.part) { o.wx += dx; o.wy += dy; }
+    else { const q = partOf(m, o.part); if (q && isBody(q) && !(q.type === 'incline' && q.fixed)) {
+      const ids = q.type === 'handle' ? [q.id] : groupOf(q.id);
+      for (const id of ids) { const z = partOf(m, id); z.x += dx; z.y += dy; }
+      for (const s of m.scales) if (ids.includes(s.hook.part)) s.hand = [s.hand[0] + dx, s.hand[1] + dy]; } }
+    fitRope(it.rp);
+  }
+  extendRopes();
 }
 function fitRope(r) { r.L = ropeGeomModel(app.model, r).total; }
 function fitRopesAt(partId) { for (const r of app.model.ropes) if (r.a.part === partId || r.b.part === partId) fitRope(r); }
@@ -3428,8 +3450,8 @@ function renderSel() {
       box.appendChild(el('p', 'note', `斜邊 ${cm(Math.hypot(p.base, p.H))}，傾角 ${fmt(Math.abs(slopeAngle(p)) * R2D, 1)}°。把方塊拖到斜面上會自動貼齊；畫力時，箭頭會吸附到沿斜面的方向。`));
     }
     if (p.type === 'wheel') {
-      box.appendChild(slider('輪半徑 R', 0.05, 0.2, 0.025, () => p.R, v => { p.R = v; if (p.r > v - 0.025) p.r = v - 0.025; extendRopes(); }, v => cm(v)));
-      box.appendChild(slider('軸半徑 r', 0.025, 0.175, 0.025, () => p.r, v => { p.r = Math.min(v, p.R - 0.025); extendRopes(); }, v => cm(v)));
+      box.appendChild(slider('輪半徑 R', 0.05, 0.2, 0.025, () => p.R, v => resizeWheel(p, v, Math.min(p.r, v - 0.025)), v => cm(v)));
+      box.appendChild(slider('軸半徑 r', 0.025, 0.175, 0.025, () => p.r, v => resizeWheel(p, p.R, Math.min(v, p.R - 0.025)), v => cm(v)));
       box.appendChild(slider('質量', 0.1, 5, 0.1, () => p.m, v => p.m = v, v => fmt(v, 1) + ' kg'));
       box.appendChild(el('p', 'note', '拖到磁吸轉軸上會套好。用「繩子」工具從輪（外圈）或軸（內圈）拉出繩子，繩子會捲在上面，跟著轉動收放。'));
     }
