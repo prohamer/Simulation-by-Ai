@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V9</title>
+<title>簡單機械實驗台V10</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -2508,6 +2508,26 @@ function ropeBodyHit(w) {   // 已選取的繩子：點到哪一段直線，或�
   for (let i = 0; i < G.segs.length; i++) if (segDist(w, G.segs[i].T1, G.segs[i].T2) < tol) return { r, seg: i };
   return null;
 }
+// 設定繩長：比目前長就變鬆；比目前短就把繩子的一端往回收（拉環、黑板固定點優先，其次移動綁著的物體）
+function setRopeLength(r, L) {
+  const m = app.model; L = Math.max(0.03, L); stopWorldIfAny();
+  let total = ropeGeomModel(m, r).total;
+  if (L >= total - 1e-4) { r.L = L; return true; }
+  const order = ['b', 'a'].sort((x, y) => { const rank = e => !e.part ? 0 : (partOf(m, e.part) || {}).type === 'handle' ? 0 : isBody(partOf(m, e.part)) ? 1 : 2; return rank(r[x]) - rank(r[y]); });
+  for (const end of order) {
+    for (let k = 0; k < 3 && total - L > 1e-4; k++) {
+      const G = ropeGeomModel(m, r), s = end === 'b' ? G.segs[G.segs.length - 1] : G.segs[0], need = total - L;
+      const step = Math.min(need, Math.max(0, s.len - 0.01)); if (step <= 1e-5) break;
+      const ux = end === 'b' ? -s.u[0] : s.u[0], uy = end === 'b' ? -s.u[1] : s.u[1], e = r[end];
+      if (!e.part) { e.wx += ux * step; e.wy += uy * step; }
+      else { const p = partOf(m, e.part); if (!p || !isBody(p) || (p.type === 'incline' && p.fixed)) break;
+        for (const id of (p.type === 'handle' ? [p.id] : groupOf(p.id))) { const q = partOf(m, id); q.x += ux * step; q.y += uy * step; } }
+      total = ropeGeomModel(m, r).total;
+    }
+    if (total - L <= 1e-4) break;
+  }
+  r.L = Math.max(total, L); return total - L <= 1e-3;
+}
 function fitRope(r) { r.L = ropeGeomModel(app.model, r).total; }
 function fitRopesAt(partId) { for (const r of app.model.ropes) if (r.a.part === partId || r.b.part === partId) fitRope(r); }
 function extendRopes() { for (const r of app.model.ropes) { const L = ropeGeomModel(app.model, r).total; if (!r.L || L > r.L) r.L = L; } }
@@ -3399,7 +3419,16 @@ function renderSel() {
   } else if (s.kind === 'rope') {
     const r = it, G = ropeGeomModel(m, r);
     box.appendChild(el('h3', null, `<span>〰 繩子</span><span class="sub">繞過 ${r.via.length} 個滑輪</span>`));
-    box.appendChild(slider('繩長', Math.ceil(G.total * 200) / 200, Math.max(G.total + 0.6, r.L), 0.005, () => r.L, v => r.L = Math.max(v, G.total), v => cm(v) + (v > G.total + 0.002 ? `（鬆 ${cm(v - G.total)}）` : '（拉直）')));
+    { // 繩長：滑桿或直接輸入（公分）；比目前短就把一端往回收
+      const w = el('div', 'ctl'), lab = el('div', 'lab', '<span>繩長</span>'), out = el('output'), num = el('input', 'num'), inp = el('input');
+      const st = () => { const T = ropeGeomModel(m, r).total; out.textContent = r.L > T + 0.002 ? `鬆 ${cm(r.L - T)}` : '拉直'; };
+      num.type = 'number'; num.min = 3; num.step = 0.5; num.value = (r.L * 100).toFixed(1);
+      inp.type = 'range'; inp.min = 3; inp.max = Math.max(200, Math.ceil(r.L * 100) + 60); inp.step = 0.5; inp.value = r.L * 100;
+      const apply = v => { v = +v; if (!(v > 0)) return; const ok = setRopeLength(r, v / 100); num.value = (r.L * 100).toFixed(1); inp.value = r.L * 100; st(); extendRopes(); if (!ok) toast('繩子兩端都綁在固定的東西上，沒辦法再縮短'); };
+      inp.oninput = () => apply(inp.value); inp.onchange = () => { commit(); renderPanel(); }; num.onchange = () => { apply(num.value); commit(); renderPanel(); };
+      lab.appendChild(out); st(); const row = el('div', 'numrow'); row.append(inp, num, el('span', 'unit', 'cm')); w.append(lab, row); box.appendChild(w);
+      box.appendChild(el('p', 'note', '輸入比現在長的值，繩子會變鬆；比現在短，就把繩子的一端往回收（先收拉環或黑板上的固定點，再移動綁著的物體）。'));
+    }
     box.appendChild(slider('線密度（繩重）', 0, 5, 0.1, () => r.lin || 0, v => r.lin = v, v => v > 0 ? `${fmt(v, 1)} g/cm（整條 ${fmt(v * G.total * 100 / 1000, 2)} kgw）` : '0（不計繩重）'));
     if (r.lin > 0) box.appendChild(el('p', 'note', '計入繩重時，同一條繩子各段的張力不再相同：越上面的地方要多撐住下面那段繩子。這是近似計算（繩子仍畫成直線）。'));
     box.appendChild(el('p', 'note', '拖曳兩端的圓圈可以改接到別的地方。滑輪<b>中心的橘色方框</b>是連接點：繩子端點放在這裡就是綁在滑輪（軸）上；<b>圓周上的白點</b>是繞過用的。<b>掛上滑輪</b>：把繩子中段拖到滑輪圓周上的小圓點放開，經過上方的點就從上方繞、經過下方的點就從下方繞。<b>解開</b>：把繞在滑輪上的那一段拖到空白處放開；拖到同一個滑輪的另一個點，就改從那一側繞。繩子只能拉、不能推。'));
