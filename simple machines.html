@@ -1390,6 +1390,17 @@ const Phys = (function () {
     const sprUs = s => { const p = toWorld(s.body, s.lp[0], s.lp[1]), x = Math.max(0, Math.hypot(s.hand[0] - p[0], s.hand[1] - p[1]) - s.L0); return 0.5 * s.k * x * x; };
     const midPt = (b, lp) => { const p = toWorld(b, lp[0], lp[1]), v = velAt(b, p[0], p[1]); return [p[0] - v[0] * dt / 2, p[1] - v[1] * dt / 2]; };
     for (const s of this.springs) if (!s.pmE) { s.pmE = midPt(s.body, s.lp); s.UsE = sprUs(s); s.handE = s.hand.slice(); }   // 上一步結束時的狀態
+    // 繩重（近似）：每段直繩的重量依傾斜程度分給兩端，鉛直的整段給較低的一端（這樣繩子上端的張力剛好多出這段繩重）
+    this.rw = [];
+    for (const r of this.ropes) {
+      if (!(r.lin > 0)) continue;
+      const G = ropeGeom(r), N = r.nodes;
+      const push = (nd, pt, F) => { const b = nd.body; if (!b || b.isStatic || !(b.invM > 0) || F <= 0) return;
+        const p = (nd.r && !nd.wind) ? nodeCenter(nd) : pt, lp = toLocal(b, p[0], p[1]); this.rw.push({ b, lp, F, p0: midPt(b, lp) }); };
+      G.segs.forEach((s, i) => { const Wt = r.lin * g * s.len, fl = 0.5 + 0.5 * Math.abs(s.u[1]), lowB = s.T2[1] < s.T1[1];
+        push(N[i], s.T1, Wt * (lowB ? 1 - fl : fl)); push(N[i + 1], s.T2, Wt * (lowB ? fl : 1 - fl)); });
+    }
+    for (const q of this.rw) { const p = toWorld(q.b, q.lp[0], q.lp[1]); q.b.vy -= q.F * q.b.invM * dt; q.b.w += cross(p[0] - q.b.x, p[1] - q.b.y, 0, -q.F) * q.b.invI * dt; }
     // 1. 外力 → 速度
     for (const b of this.bodies) { b.vy -= g * b.gScale * dt; b.fx = 0; b.fy = 0; b.tq = 0; }
     // 阻尼：只作用在轉動，以及沒有接觸任何表面的物體的左右擺動（不影響鉛直等速抬起與桌面滑動）
@@ -1484,6 +1495,8 @@ const Phys = (function () {
       if (s.active) { const dh = s.u[0] * (s.hand[0] - s.handE[0]) + s.u[1] * (s.hand[1] - s.handE[1]), dp = s.u[0] * (pm1[0] - s.pmE[0]) + s.u[1] * (pm1[1] - s.pmE[1]);
         this.dampLoss += s.F * (dh - dp) - (Us1 - s.UsE); }
       s.pmE = pm1; s.UsE = Us1; s.handE = s.hand.slice(); }
+    // 繩重作的功（負值＝繩子位能增加）
+    for (const q of this.rw) { const p1 = midPt(q.b, q.lp); this.ropeWork = (this.ropeWork || 0) - q.F * (p1[1] - q.p0[1]); }
     for (const j of this.pins) j.R = [j.P[0] / dt, j.P[1] / dt];
     // 摩擦熱
     let heat = 0; for (const k of cs) { if (!k.Pt) continue; const vA = velAt(k.A, k.p[0], k.p[1]), vB = velAt(k.B, k.p[0], k.p[1]); heat += Math.abs(k.Pt * ((vB[0] - vA[0]) * k.t[0] + (vB[1] - vA[1]) * k.t[1])); }
@@ -1654,6 +1667,7 @@ const Phys = (function () {
     for (const b of this.bodies) { if (b.gScale) U += b.m * this.g * b.gScale * (b.y - b.vy * hdt); K += 0.5 * b.m * (b.vx * b.vx + b.vy * b.vy) + 0.5 * b.I * b.w * b.w; }
     let W = 0, Us = 0; for (const f of this.forces) W += f.work || 0;
     for (const s of this.springs) { W += s.workHand || 0; const p = toWorld(s.body, s.lp[0], s.lp[1]), x = Math.max(0, Math.hypot(s.hand[0] - p[0], s.hand[1] - p[1]) - s.L0); Us += 0.5 * s.k * x * x; }
+    U -= this.ropeWork || 0;   // 繩子的重力位能（由繩重作的功換算）
     return { U, K, W, Us, heat: this.heat || 0, damp: this.dampLoss || 0 };
   };
 
@@ -1700,7 +1714,7 @@ function addPart(m, type, x, y, props = {}) {
   const base = { id: uid(m), type, x, y, a: 0 };
   const d = {
     plank: { L: 1.0, T: 0.03, m: 0.5 }, block: { w: 0.1, h: 0.1, m: 1 }, pivot: {}, pulley: { r: 0.025 },
-    mpulley: { r: 0.025, m: 0.2 }, handle: {}, incline: { base: 0.4, H: 0.3, dir: 1, fixed: true, m: 5 }, wheel: { R: 0.1, r: 0.05, m: 0.5 }
+    mpulley: { r: 0.025, m: 0 }, handle: {}, incline: { base: 0.4, H: 0.3, dir: 1, fixed: true, m: 5 }, wheel: { R: 0.1, r: 0.05, m: 0.5 }
   }[type] || {};
   const p = Object.assign(base, d, props); m.parts.push(p); return p;
 }
@@ -1797,7 +1811,10 @@ function buildWorld(m) {
   for (const p of m.parts) if (p.type === 'pulley') W.add({ isStatic: true, id: p.id, x: p.x, y: p.y, r: p.r });
   for (const p of m.parts) {
     if (!isBody(p)) continue;
-    const def = { id: p.id, x: p.x, y: p.y, a: p.a || 0, m: p.type === 'handle' ? 0.1 : p.m, I: inertia(p), verts: polyOf(p), group: null };
+    // 重量設成 0 的元件（例如理想的動滑輪）：物理上給一點點質量讓計算穩定，但不受重力，所以重量確實是 0
+    const light = p.type !== 'handle' && !(p.m > 0), meff = p.type === 'handle' ? 0.1 : light ? 0.02 : p.m;
+    const def = { id: p.id, x: p.x, y: p.y, a: p.a || 0, m: meff, I: inertia(Object.assign({}, p, { m: meff })), verts: polyOf(p), group: null };
+    if (light) def.gScale = 0;
     if (p.type === 'handle') { def.gScale = 0; def.noCollide = true; def.dampAll = true; }
     if (p.type === 'mpulley' || p.type === 'wheel') def.noCollide = true;
     if (p.type === 'incline' && p.fixed) { def.isStatic = true; }
@@ -1811,7 +1828,7 @@ function buildWorld(m) {
     else if (bodyOf[j.b]) W.pins.push({ a: A, b: bodyOf[j.b], la: j.la, lb: j.lb, id: j.id });
   }
   for (const r of m.ropes) {
-    const rope = { id: r.id, nodes: ropeNodes(m, r, bodyOf) };
+    const rope = { id: r.id, nodes: ropeNodes(m, r, bodyOf), lin: (r.lin || 0) / 10 };   // r.lin：公克／公分 → 公斤／公尺
     rope.L = Math.max(r.L || 0, Phys.ropeGeom(rope).total); W.ropes.push(rope);
   }
   for (const s of m.scales) {
@@ -1957,7 +1974,7 @@ function drawPart(p, q, sel) {
     label(`高 ${fmt(p.H * 100, 1)} cm`, s[1][0] - nx * 0.008, s[1][1] / 2 + 0.01, { px: 11, color: '#e2e8f0', weight: 600, align: p.dir > 0 ? 'left' : 'right' });
   }
   if (p.type === 'wheel') label(`R ${fmt(p.R * 100, 1)}・r ${fmt(p.r * 100, 1)} cm`, q.x, q.y + p.R + 0.018, { px: 11, color: '#fde68a', weight: 600 });
-  if (p.type === 'mpulley') label(`${fmt(p.m, 2)} kgw`, q.x + p.r + 0.006, q.y + p.r * 0.6, { px: 10.5, color: '#e5e7eb', align: 'left' });
+  if (p.type === 'mpulley' && p.m > 0) label(`${fmt(p.m, 2)} kgw`, q.x + p.r + 0.006, q.y + p.r * 0.6, { px: 10.5, color: '#e5e7eb', align: 'left' });
   if (sel) drawSelOutline(p, q);
 }
 function drawSelOutline(p, q) {
@@ -2101,13 +2118,13 @@ const SCENES = [
       return m;
     } },
   { id: 'tackle', icon: '⛓️', name: '滑輪組：兩個動滑輪', tag: '一條繩子・省力 4 倍',
-    story: '同一條繩子：一端綁在黑板上，往下繞過左邊動滑輪，往上繞過大定滑輪，再往下繞過右邊動滑輪，最後往上到拉環。兩個動滑輪都用轉軸釘釘在同一個方塊上，方塊和兩個動滑輪共重 4 kgw。在拉環上畫一個向上的等速力。',
+    story: '同一條繩子：一端綁在黑板上，往下繞過左邊動滑輪，往上繞過大定滑輪，再往下繞過右邊動滑輪，最後往上到拉環。兩個動滑輪都用轉軸釘釘在同一個方塊上。方塊重 4 kgw，滑輪的重量先不計（可以在滑輪的設定裡調整）。在拉環上畫一個向上的等速力。',
     ask: ['數一數：有幾段繩子在往上拉這個方塊？', '播放後讀出 F，和 4 kgw 比較，省力幾倍？', '手往上拉 40 cm，方塊上升多少？為什麼？', '看「功與能」：手作的功和方塊增加的位能一樣嗎？省力的機械有沒有省功？'],
     build() {
       const m = newModel();
-      const mA = addPart(m, 'mpulley', 0.60, 0.45, { r: 0.025, m: 0.1 }), mB = addPart(m, 'mpulley', 0.80, 0.45, { r: 0.025, m: 0.1 });
+      const mA = addPart(m, 'mpulley', 0.60, 0.45, { r: 0.025, m: 0 }), mB = addPart(m, 'mpulley', 0.80, 0.45, { r: 0.025, m: 0 });
       const P = addPart(m, 'pulley', 0.70, 0.85, { r: 0.075 });
-      const bl = addPart(m, 'block', 0.70, 0.45 - 0.087, { w: 0.3, h: 0.1, m: 3.8 });
+      const bl = addPart(m, 'block', 0.70, 0.45 - 0.087, { w: 0.3, h: 0.1, m: 4 });
       m.pins.push({ id: uid(m, 'j'), a: bl.id, la: [-0.1, 0.087], b: mA.id, lb: [0, 0] });
       m.pins.push({ id: uid(m, 'j'), a: bl.id, la: [0.1, 0.087], b: mB.id, lb: [0, 0] });
       const hd = addPart(m, 'handle', 0.825, 0.55), A0 = [0.575, 0.85];
@@ -2354,6 +2371,15 @@ function draw() {
   if (pv && pv.kind === 'force') { drawArrow(pv.a, pv.b, COL.force, 3.4, false); const L = Math.hypot(pv.b[0] - pv.a[0], pv.b[1] - pv.a[1]); label(fmtF(L / app.fScale * KGW), pv.b[0], pv.b[1], { px: 13, color: '#1c1917', bg: 'rgba(253,230,138,.95)', dy: -16 }); }
   if (pv && pv.kind === 'scale') drawSpringScale(pv.b, pv.a, 0.15, 0, true, '彈簧秤');
   if (pv && pv.kind === 'rope') { c.strokeStyle = COL.rope; c.lineWidth = 2.4 / V.s; c.setLineDash([5 / V.s, 4 / V.s]); c.beginPath(); pv.pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.stroke(); c.setLineDash([]); }
+  // 批次複製：跟著手指顯示半透明的預覽
+  if (app.placing && app.lastW && app.msel) {
+    const [dx, dy] = placeOffset(app.lastW); c.save(); c.globalAlpha = 0.45;
+    for (const id of app.msel) { const p = partOf(m, id); if (!p) continue; const q = poseOf(id); drawPart(p, { x: q.x + dx, y: q.y + dy, a: q.a }, false); }
+    c.strokeStyle = COL.rope; c.lineWidth = 2 / V.s; c.setLineDash([5 / V.s, 4 / V.s]);
+    for (const r of m.ropes) { const ok = e => !e.part || app.msel.has(e.part); if (!ok(r.a) || !ok(r.b) || !r.via.every(v => app.msel.has(v.part)) || ![r.a.part, r.b.part].concat(r.via.map(v => v.part)).some(id => id && app.msel.has(id))) continue;
+      const pts = ropeNodePts(r); c.beginPath(); pts.forEach((q, i) => i ? c.lineTo(q[0] + dx, q[1] + dy) : c.moveTo(q[0] + dx, q[1] + dy)); c.stroke(); }
+    c.setLineDash([]); c.restore(); worldTf();
+  }
   // 多重選取：選到的元件加虛線框，框選中的範圍
   if (app.tool === 'multi') {
     c.save(); c.setLineDash([6 / V.s, 4 / V.s]); c.strokeStyle = COL.sel; c.lineWidth = 2 / V.s;
@@ -2595,6 +2621,7 @@ function onDown(e) {
   const { s, w } = evW(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {}
   ptrs.set(e.pointerId, s);
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; app.gesture = { type: 'pinch', d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: app.zoom || 1 }; return; }
+  if (app.placing) { app.lastW = w; doPlaceCopy(w); return; }
   const m = app.model;
   if (app.tool === 'force') {
     const p = hitPart(w, isBody); if (!p) { toast('請從物體上開始畫：起點就是施力點'); return; }
@@ -3003,6 +3030,41 @@ function duplicateSel() {
   m.parts.push(c); app.sel = { kind: 'part', id: c.id }; commit(); renderPanel();
 }
 
+/* ---------- 批次複製：多重選取後，點畫面決定複製到哪裡 ---------- */
+function partExt(p) { const poly = polyOf(p); if (poly) { let r = 0; for (const v of poly) r = Math.max(r, Math.hypot(v[0], v[1])); return r; } return p.type === 'wheel' ? p.R : p.type === 'pivot' ? 0.018 : p.type === 'handle' ? 0.02 : (p.r || 0.02); }
+function startPlaceCopy() {
+  const m = app.model, ids = app.msel; if (!ids || !ids.size) return; stopWorldIfAny();
+  const ps = m.parts.filter(p => ids.has(p.id)); let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of ps) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  app.placing = { ref: [(x0 + x1) / 2, (y0 + y1) / 2] }; app.preview = null;
+  toast('點一下畫面上要放的位置（整組的中心會放在那裡）；按 Esc 取消');
+}
+function placeOffset(w) {
+  const m = app.model, P = app.placing; let dx = w[0] - P.ref[0], dy = w[1] - P.ref[1];
+  if (app.snap) { const st = m.grid / 2; dx = Math.round(dx / st) * st; dy = Math.round(dy / st) * st; }
+  // 不要穿到桌面下：最低的元件底部至少在桌面上
+  let lift = 0; for (const id of app.msel) { const p = partOf(m, id); if (p && !PART_INFO[p.type].board) lift = Math.max(lift, (p.type === 'block' ? p.h / 2 : p.type === 'plank' ? p.T / 2 : partExt(p)) - (p.y + dy)); }
+  if (lift > 0) dy += app.snap ? Math.ceil(lift / (m.grid / 2)) * (m.grid / 2) : lift;
+  return [dx, dy];
+}
+function doPlaceCopy(w) {
+  const m = app.model, ids = app.msel, [dx, dy] = placeOffset(w), map = {};
+  for (const p of m.parts.filter(p => ids.has(p.id))) { const c = deep(p); c.id = uid(m); c.x += dx; c.y += dy; delete c.lock; map[p.id] = c.id; m.parts.push(c); }
+  const has = id => id && map[id];
+  for (const j of m.pins.filter(j => has(j.a) && (!j.b || has(j.b)))) m.pins.push(Object.assign(deep(j), { id: uid(m, 'j'), a: map[j.a], b: j.b ? map[j.b] : j.b, lb: !j.b && j.lb ? [j.lb[0] + dx, j.lb[1] + dy] : j.lb }));
+  for (const r of m.ropes) {   // 繩子：兩端與經過的滑輪都在選取範圍內（或端點在黑板上）才複製
+    const okEnd = e => e.part ? has(e.part) : true, touch = [r.a.part, r.b.part].concat(r.via.map(v => v.part)).some(has);
+    if (!touch || !okEnd(r.a) || !okEnd(r.b) || !r.via.every(v => has(v.part))) continue;
+    const c = deep(r); c.id = uid(m, 'r');
+    for (const e of [c.a, c.b]) { if (e.part) e.part = map[e.part]; else { e.wx += dx; e.wy += dy; } }
+    c.via.forEach(v => v.part = map[v.part]); m.ropes.push(c);
+  }
+  for (const f of m.forces.filter(f => has(f.part))) m.forces.push(Object.assign(deep(f), { id: uid(m, 'f'), part: map[f.part] }));
+  for (const s of m.scales.filter(s => has(s.hook.part))) { const c = deep(s); c.id = uid(m, 's'); c.hook.part = map[s.hook.part]; c.hand = [s.hand[0] + dx, s.hand[1] + dy]; m.scales.push(c); }
+  app.placing = null; app.msel = new Set(Object.values(map)); app.mbox = null;
+  commit(); renderPanel(); toast(`已複製 ${Object.keys(map).length} 個元件（新的這組已選取，可以直接拖曳調整）`);
+}
+
 /* ---------- 情境快照 ---------- */
 // 目前畫面（含物體位置、彈簧秤、繪圖標註）存成快照；播放中也可以拍，位置會記下來
 function currentModelCopy() {
@@ -3121,7 +3183,7 @@ function libDrag(e, type) {
 }
 
 /* ---------- 工具列 ---------- */
-function setTool(t) { if (t !== 'multi') { app.msel = new Set(); app.mbox = null; } app.tool = t; app.preview = null; updateToolbar(); renderSel(); const hint = { scale: '從物體上拖出彈簧秤：起點是掛勾，放開的地方是手拉的位置', force: '在物體上拖曳畫出箭頭：起點是施力點，長度是力的大小', rope: '從一個接點拖到另一個接點；經過滑輪會自動繞過', pin: '點在兩個物體重疊處把它們釘在一起；只點到一個物體就釘在黑板上', multi: '在空白處拖一個框選取整組裝置，或逐一點選元件；拖曳選到的任一個元件，整組一起移動' }[t]; if (hint) toast(hint); }
+function setTool(t) { if (t !== 'multi') { app.msel = new Set(); app.mbox = null; app.placing = null; } app.tool = t; app.preview = null; updateToolbar(); renderSel(); const hint = { scale: '從物體上拖出彈簧秤：起點是掛勾，放開的地方是手拉的位置', force: '在物體上拖曳畫出箭頭：起點是施力點，長度是力的大小', rope: '從一個接點拖到另一個接點；經過滑輪會自動繞過', pin: '點在兩個物體重疊處把它們釘在一起；只點到一個物體就釘在黑板上', multi: '在空白處拖一個框選取整組裝置，或逐一點選元件；拖曳選到的任一個元件，整組一起移動' }[t]; if (hint) toast(hint); }
 function updateDelBtn() {
   const b = $('#delBtn'); if (!b) return;
   if (app.tool === 'multi') { const n = app.msel ? app.msel.size : 0; b.disabled = !n; b.title = n ? `刪除選取的 ${n} 個元件（Delete）` : '刪除：先框選元件'; return; }
@@ -3272,6 +3334,7 @@ function renderSel() {
     box.appendChild(el('p', 'note', Object.entries(names).map(([k, v]) => `${k} ×${v}`).join('、')));
     box.appendChild(el('p', 'note', '拖曳選到的任一個元件，整組（連同繩子、力、彈簧秤）一起移動；開啟磁吸時以半格移動。點元件可以加入或移出；點空白處取消選取。'));
     const row = el('div', 'btnrow');
+    const cp = el('button', 'btn pri', app.placing ? '點畫面選擇位置…' : '⧉ 批次複製'); cp.type = 'button'; cp.title = '複製這一組，再到畫面上點要放的位置'; cp.onclick = () => { if (app.placing) { app.placing = null; renderPanel(); toast('已取消複製'); } else { startPlaceCopy(); renderPanel(); } }; row.appendChild(cp);
     const c0 = el('button', 'btn', '取消選取'); c0.type = 'button'; c0.onclick = () => { app.msel = new Set(); app.mbox = null; renderPanel(); }; row.appendChild(c0);
     const x = el('button', 'btn danger', '刪除這些元件'); x.type = 'button'; x.onclick = deleteMulti; row.appendChild(x);
     box.appendChild(row); return;
@@ -3290,8 +3353,8 @@ function renderSel() {
       box.appendChild(slider('寬', 0.04, 1.2, 0.01, () => p.w, v => p.w = v, v => cm(v)));
       box.appendChild(slider('高', 0.04, 0.6, 0.01, () => p.h, v => p.h = v, v => cm(v)));
     }
-    const rFmt = v => `半徑 ${cm(v)}（直徑 ${fmt(v * 20, 1)} 格）`;
-    if (p.type === 'mpulley') { box.appendChild(slider('滑輪重', 0.05, 5, 0.05, () => p.m, v => p.m = v, v => fmt(v, 2) + ' kgw')); box.appendChild(slider('大小', 0.025, 0.1, 0.025, () => p.r, v => { p.r = v; extendRopes(); }, rFmt)); }
+    const rFmt = v => `半徑 ${cm(v)}（直徑 ${fmt(v * 2 / app.model.grid, 1)} 格）`;
+    if (p.type === 'mpulley') { box.appendChild(slider('滑輪重', 0, 5, 0.05, () => p.m || 0, v => p.m = v, v => v > 0 ? fmt(v, 2) + ' kgw' : '0（不計滑輪重）')); box.appendChild(slider('大小', 0.025, 0.1, 0.025, () => p.r, v => { p.r = v; extendRopes(); }, rFmt)); }
     if (p.type === 'incline') {
       box.appendChild(slider('底', 0.1, 1.2, 0.05, () => p.base, v => { p.base = v; settle(p); }, v => cm(v)));
       box.appendChild(slider('高', 0.05, 0.8, 0.05, () => p.H, v => { p.H = v; settle(p); }, v => cm(v)));
@@ -3336,6 +3399,8 @@ function renderSel() {
     const r = it, G = ropeGeomModel(m, r);
     box.appendChild(el('h3', null, `<span>〰 繩子</span><span class="sub">繞過 ${r.via.length} 個滑輪</span>`));
     box.appendChild(slider('繩長', Math.ceil(G.total * 200) / 200, Math.max(G.total + 0.6, r.L), 0.005, () => r.L, v => r.L = Math.max(v, G.total), v => cm(v) + (v > G.total + 0.002 ? `（鬆 ${cm(v - G.total)}）` : '（拉直）')));
+    box.appendChild(slider('線密度（繩重）', 0, 5, 0.1, () => r.lin || 0, v => r.lin = v, v => v > 0 ? `${fmt(v, 1)} g/cm（整條 ${fmt(v * G.total * 100 / 1000, 2)} kgw）` : '0（不計繩重）'));
+    if (r.lin > 0) box.appendChild(el('p', 'note', '計入繩重時，同一條繩子各段的張力不再相同：越上面的地方要多撐住下面那段繩子。這是近似計算（繩子仍畫成直線）。'));
     box.appendChild(el('p', 'note', '拖曳兩端的圓圈可以改接到別的地方。滑輪<b>中心的橘色方框</b>是連接點：繩子端點放在這裡就是綁在滑輪（軸）上；<b>圓周上的白點</b>是繞過用的。<b>掛上滑輪</b>：把繩子中段拖到滑輪圓周上的小圓點放開，經過上方的點就從上方繞、經過下方的點就從下方繞。<b>解開</b>：把繞在滑輪上的那一段拖到空白處放開；拖到同一個滑輪的另一個點，就改從那一側繞。繩子只能拉、不能推。'));
     const row = el('div', 'btnrow'); const x = el('button', 'btn danger', '刪除繩子'); x.type = 'button'; x.onclick = deleteSel; row.appendChild(x); box.appendChild(row);
   } else if (s.kind === 'scale') {
@@ -3561,6 +3626,7 @@ function boot() {
     if (!mod && k === 'p') { takeSnapshot(); return; }
     if (mod && (k === 'z' || k === 'y')) { e.preventDefault(); undo(k === 'y' || e.shiftKey ? 1 : -1); return; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && (app.sel || (app.tool === 'multi' && app.msel && app.msel.size))) { e.preventDefault(); deleteSel(); return; }
+    if (e.key === 'Escape' && app.placing) { app.placing = null; renderPanel(); toast('已取消複製'); return; }
     if (e.key === 'Escape') { if (app.tool !== 'select') setTool('select'); else if (app.sel) { app.sel = null; renderPanel(); } }
   });
   initLayout();
