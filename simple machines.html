@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V4</title>
+<title>簡單機械實驗台V5</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -1693,7 +1693,7 @@ function fixModel(m) { m.scales = m.scales || []; if (m.damp == null) m.damp = 3
 // 滑輪、輪軸：半徑是 2.5 cm 的倍數，中心對齊到讓繩子剛好沿著格線
 const R_STEP = 0.025;
 function snapR(r) { return Math.max(R_STEP, Math.round(r / R_STEP) * R_STEP); }
-function snapCenter(v, r) { const n = Math.round(r / R_STEP); return n % 2 ? Math.round((v - R_STEP) / 0.05) * 0.05 + R_STEP : Math.round(v / 0.05) * 0.05; }
+function snapCenter(v, r) { return Math.round(v / R_STEP) * R_STEP; }   // 半格（2.5 cm）：實線、虛線都能吸附；半徑也是 2.5 cm 的倍數，繩子仍沿著格線
 function uid(m, p) { return (p || 'p') + (m.n++); }
 function addPart(m, type, x, y, props = {}) {
   const base = { id: uid(m), type, x, y, a: 0 };
@@ -1743,7 +1743,7 @@ function hitPartLocal(p, w, tol = 0) {
 }
 // 吸附用的點（局部座標）
 function anchorPoints(p) {
-  if (p.type === 'plank') { const out = [], n = Math.round(p.L / 0.05); for (let i = 0; i <= n; i++) out.push([-p.L / 2 + i * p.L / n, 0]); return out; }
+  if (p.type === 'plank') { const out = [], n = Math.round(p.L / 0.025); for (let i = 0; i <= n; i++) out.push([-p.L / 2 + i * p.L / n, 0]); return out; }
   if (p.type === 'block') { const a = p.w / 2, b = p.h / 2; return [[0, 0], [0, b], [0, -b], [a, 0], [-a, 0], [a, b], [-a, b], [a, -b], [-a, -b]]; }
   if (p.type === 'incline') { const V = triOf(p), s = slopeLine(Object.assign({}, p, { x: 0, y: 0, a: 0 })); return V.concat([[(s[0][0] + s[1][0]) / 2, (s[0][1] + s[1][1]) / 2]]); }
   return [[0, 0]];
@@ -2078,6 +2078,24 @@ const SCENES = [
       const hd = addPart(m, 'handle', 0.75, 0.80);
       m.ropes.push({ id: uid(m, 'r'), a: { part: null, wx: 0.70, wy: 0.90 }, via: [{ part: mp.id, s: sideOver(m, [0.70, 0.90], pulleyPt(mp), [0.75, 0.80], true) }], b: { part: hd.id, lx: 0, ly: 0 } });
       m.forces.push({ id: uid(m, 'f'), part: hd.id, lx: 0, ly: 0, ang: Math.PI / 2, mag: 1.3, mode: 'speed', v: 0.05, maxDist: 0.2, follow: false });
+      return m;
+    } },
+  { id: 'tackle', icon: '⛓️', name: '滑輪組：兩個動滑輪', tag: '一條繩子・省力 4 倍',
+    story: '同一條繩子：一端綁在黑板上，往下繞過左邊動滑輪，往上繞過大定滑輪，再往下繞過右邊動滑輪，最後往上到拉環。兩個動滑輪都用轉軸釘釘在同一個方塊上，方塊和兩個動滑輪共重 4 kgw。在拉環上畫一個向上的等速力。',
+    ask: ['數一數：有幾段繩子在往上拉這個方塊？', '播放後讀出 F，和 4 kgw 比較，省力幾倍？', '手往上拉 40 cm，方塊上升多少？為什麼？', '看「功與能」：手作的功和方塊增加的位能一樣嗎？省力的機械有沒有省功？'],
+    build() {
+      const m = newModel();
+      const mA = addPart(m, 'mpulley', 0.60, 0.45, { r: 0.025, m: 0.1 }), mB = addPart(m, 'mpulley', 0.80, 0.45, { r: 0.025, m: 0.1 });
+      const P = addPart(m, 'pulley', 0.70, 0.85, { r: 0.075 });
+      const bl = addPart(m, 'block', 0.70, 0.45 - 0.087, { w: 0.3, h: 0.1, m: 3.8 });
+      m.pins.push({ id: uid(m, 'j'), a: bl.id, la: [-0.1, 0.087], b: mA.id, lb: [0, 0] });
+      m.pins.push({ id: uid(m, 'j'), a: bl.id, la: [0.1, 0.087], b: mB.id, lb: [0, 0] });
+      const hd = addPart(m, 'handle', 0.825, 0.55), A0 = [0.575, 0.85];
+      m.ropes.push({ id: uid(m, 'r'), a: { part: null, wx: A0[0], wy: A0[1] }, via: [
+        { part: mA.id, s: sideOver(m, A0, pulleyPt(mA), pulleyPt(P), true) },
+        { part: P.id, s: sideOver(m, pulleyPt(mA), pulleyPt(P), pulleyPt(mB), false) },
+        { part: mB.id, s: sideOver(m, pulleyPt(P), pulleyPt(mB), [0.825, 0.55], true) }], b: { part: hd.id, lx: 0, ly: 0 } });
+      m.forces.push({ id: uid(m, 'f'), part: hd.id, lx: 0, ly: 0, ang: Math.PI / 2, mag: 1, mode: 'speed', v: 0.05, maxDist: 0.4, follow: false });
       return m;
     } },
   { id: 'table', icon: '🧊', name: '光滑桌面上的方塊', tag: '功與動能',
@@ -2804,7 +2822,7 @@ function pivotUnder(pl) {
     if (pv.type !== 'pivot') continue;
     if (app.model.pins.some(j => j.b === pv.id)) continue;
     const l = pL(pl, pv.x, pv.y); if (Math.abs(l[0]) > pl.L / 2 + 0.005 || Math.abs(l[1]) > 0.025) continue;
-    const n = Math.round(pl.L / 0.05), i = clamp(Math.round((l[0] + pl.L / 2) / (pl.L / n)), 0, n), lx = -pl.L / 2 + i * pl.L / n;
+    const n = Math.round(pl.L / 0.025), i = clamp(Math.round((l[0] + pl.L / 2) / (pl.L / n)), 0, n), lx = -pl.L / 2 + i * pl.L / n;
     return { pv, l: [lx, 0], w: pW(pl, lx, 0) };
   }
   return null;
