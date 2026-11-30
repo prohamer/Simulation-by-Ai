@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V12</title>
+<title>簡單機械實驗台V13</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -3560,16 +3560,22 @@ function renderSettings() {
   { const l = el('label', 'tog'), c = el('input'); c.type = 'checkbox'; c.checked = !!loadUI().dpad;
     c.onchange = () => { const u = loadUI(); u.dpad = c.checked; saveUI(u); $('#dpad').hidden = !c.checked; };
     l.append(c, document.createTextNode('顯示觸控方向鍵（右下角，微調位置用）')); box.appendChild(l); }
-  box.appendChild(el('p', 'note', '先選取元件，再按方向鍵：每次移動 0.5 cm；鍵盤按住 Shift、或方向鍵盤中間切換成 2.5 cm，一次移動半格。'));
+  { const w = el('div', 'ctl'), lab = el('div', 'lab', '<span>方向鍵每次移動</span>'), num = el('input', 'num');
+    num.type = 'number'; num.min = 0.1; num.max = 50; num.step = 0.1; num.value = nudgeStep();
+    num.onchange = () => { const v = clamp(Math.round((+num.value || 0.5) * 10) / 10, 0.1, 50); num.value = v; const u = loadUI(); u.step = v; saveUI(u); updDpad(); };
+    const row = el('div', 'numrow'); row.append(num, el('span', 'unit', 'cm')); w.append(lab, row); box.appendChild(w); }
+  box.appendChild(el('p', 'note', '先選取元件，再按方向鍵移動上面設定的距離；鍵盤按住 Shift 一次移動半格（2.5 cm）。觸控方向鍵中間的數字點一下，可以在設定的距離和 2.5 cm 之間切換。'));
 }
 // 觸控方向鍵圓盤
+function nudgeStep() { const v = +loadUI().step; return v > 0 ? v : 0.5; }   // 公分
+let dpadBig = false, updDpad = () => {};
 function initDpad() {
-  const d = $('#dpad'); d.hidden = !loadUI().dpad; let big = false, timer = 0, rep = 0;
-  const stepBtn = d.querySelector('.dp-c'), upd = () => { stepBtn.textContent = big ? '2.5' : '0.5'; stepBtn.title = `每次移動 ${big ? 2.5 : 0.5} cm（點一下切換）`; };
-  stepBtn.onclick = () => { big = !big; upd(); }; upd();
+  const d = $('#dpad'); d.hidden = !loadUI().dpad; let timer = 0, rep = 0;
+  const stepBtn = d.querySelector('.dp-c'), upd = updDpad = () => { const v = dpadBig ? 2.5 : nudgeStep(); stepBtn.textContent = fmt(v, 1); stepBtn.title = `每次移動 ${fmt(v, 1)} cm（點一下切換）`; };
+  stepBtn.onclick = () => { dpadBig = !dpadBig; upd(); }; upd();
   const stop = () => { clearTimeout(timer); clearInterval(rep); };
   d.querySelectorAll('[data-d]').forEach(b => {
-    b.addEventListener('pointerdown', e => { e.preventDefault(); const [x, y] = b.dataset.d.split(',').map(Number), st = big ? 0.025 : 0.005;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); const [x, y] = b.dataset.d.split(',').map(Number), st = (dpadBig ? 2.5 : nudgeStep()) / 100;
       const go = () => { if (!nudge(x * st, y * st)) { toast('先點選要移動的元件'); stop(); } }; go();
       timer = setTimeout(() => { rep = setInterval(go, 70); }, 380); });   // 按住會連續移動
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => b.addEventListener(t, stop));
@@ -3714,7 +3720,7 @@ function boot() {
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (e.code === 'Space') { e.preventDefault(); $('#playBtn').click(); return; }
     if (e.key.startsWith('Arrow') && !mod) {   // 方向鍵微調：0.5 cm；按住 Shift 一次半格 2.5 cm
-      const st = e.shiftKey ? 0.025 : 0.005, d = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, st], ArrowDown: [0, -st] }[e.key];
+      const st = e.shiftKey ? 0.025 : nudgeStep() / 100, d = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, st], ArrowDown: [0, -st] }[e.key];
       if (d && nudge(d[0], d[1])) { e.preventDefault(); return; }
     }
     if (!mod && k === 'p') { takeSnapshot(); return; }
