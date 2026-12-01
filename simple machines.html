@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V20</title>
+<title>簡單機械實驗台V21</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -1460,13 +1460,16 @@ const Phys = (function () {
     const pinned = new Set(this.pins.map(p => p.a.id + '|' + (p.b ? p.b.id : '')).concat(this.pins.map(p => (p.b ? p.b.id : '') + '|' + p.a.id)));
     const sameGroup = (a, b) => a.group != null && a.group === b.group;
     for (let i = 0; i < dyn.length; i++) {
-      for (const s of st) { const m = collide(dyn[i], s, this.margin); if (m) list.push({ A: s, B: dyn[i], m: { n: [-m.n[0], -m.n[1]], pts: m.pts } }); }
+      for (const s of st) { if (s.trackId && s.trackId === dyn[i].skipTrack) continue; const m = collide(dyn[i], s, this.margin); if (m) list.push({ A: s, B: dyn[i], m: { n: [-m.n[0], -m.n[1]], pts: m.pts } }); }
       for (const s of this.statics) { if (s.verts || !s.r || s.noCollide) continue; const m = collideCirclePoly(s, dyn[i], this.margin); if (m) list.push({ A: s, B: dyn[i], m }); }
       for (let j = i + 1; j < dyn.length; j++) {
         const A = dyn[i], B = dyn[j]; if (pinned.has(A.id + '|' + B.id) || sameGroup(A, B)) continue;
         const m = collide(A, B, this.margin); if (m) list.push({ A, B, m });
       }
     }
+    // 會動的圓（動滑輪、輪軸）：和固定的多邊形（桌面、擋板、障礙物、固定斜面、當成地面的軌道）碰撞，不會掉出畫面
+    for (const c of this.bodies) { if (c.verts || !(c.r > 0) || c.noCollide || c.isStatic) continue;
+      for (const s of st) { const m = collideCirclePoly(c, s, this.margin); if (m) list.push({ A: c, B: s, m }); } }
     return list;
   };
 
@@ -1533,7 +1536,7 @@ const Phys = (function () {
       k.mn = 1 / (A.invM + B.invM + A.invI * rnA * rnA + B.invI * rnB * rnB);
       const t = [n[1], -n[0]], rtA = cross(k.rA[0], k.rA[1], t[0], t[1]), rtB = cross(k.rB[0], k.rB[1], t[0], t[1]);
       k.t = t; k.mt = 1 / (A.invM + B.invM + A.invI * rtA * rtA + B.invI * rtB * rtB);
-      k.bias = -this.beta * inv * Math.min(0, k.sep + this.slop);
+      k.bias = Math.min(0.5, -this.beta * inv * Math.min(0, k.sep + this.slop));   // 重疊很深時（例如放下時壓進軌道）慢慢推開，不要被彈飛
       applyImp(A, B, k.rA, k.rB, n[0] * k.Pn + t[0] * k.Pt, n[1] * k.Pn + t[1] * k.Pt);
     }
     for (const j of this.pins) prepPin(j, inv, 0.05, this.curv);
@@ -1882,7 +1885,7 @@ function addPart(m, type, x, y, props = {}) {
   const d = {
     plank: { L: 1.0, T: 0.03, m: 0.5 }, block: { w: 0.1, h: 0.1, m: 1 }, pivot: {}, pulley: { r: 0.025 },
     mpulley: { r: 0.025, m: 0 }, handle: {}, incline: { base: 0.4, H: 0.3, dir: 1, fixed: true, m: 5 }, wheel: { R: 0.1, r: 0.05, m: 0.5 },
-    wall: { shape: 'rect', w: 0.05, h: 0.3, k: 0.5, m: 10 }, track: { shape: 'parabola', cp: [[0, 0], [0.4, 0.4]], mu: 0 }
+    wall: { shape: 'rect', w: 0.05, h: 0.3, k: 0.5, m: 10 }, track: { shape: 'parabola', cp: [[0, 0], [0.4, 0.4]], mu: 0, solid: true }
   }[type] || {};
   const p = Object.assign(base, d, props); m.parts.push(p); return p;
 }
@@ -1915,6 +1918,19 @@ function trackPts(p, n = 160) {
   } else {   // 折線：每段再細分，讓物體走得平順
     for (let k = 0; k < c.length - 1; k++) { const a = c[k], b = c[k + 1], m = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.02)); for (let i = k ? 1 : 0; i <= m; i++) out.push([a[0] + (b[0] - a[0]) * i / m, a[1] + (b[1] - a[1]) * i / m]); }
   }
+  return out;
+}
+// 軌道的碰撞板：每段 3 cm 厚、長在軌道「下方」那一側，上表面就是軌道（世界座標、逆時針）
+function trackPlates(p) {
+  const P0 = trackPts(p, 400), len = P0.reduce((s, q, i) => i ? s + Math.hypot(q[0] - P0[i - 1][0], q[1] - P0[i - 1][1]) : 0, 0), n = Math.max(8, Math.min(160, Math.round(len / 0.02)));
+  const P = trackPts(p, n), T = 0.03, out = []; let side = -1;
+  for (let i = 0; i < P.length - 1; i++) { const a = P[i], b = P[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-5) continue;
+    const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, nx = -uy, ny = ux;
+    if (Math.abs(ny) > 0.2) side = ny < 0 ? 1 : -1;   // 接近鉛直的段延續前一段的方向
+    const ox = nx * side * T, oy = ny * side * T, e = 0.002, ax = a[0] - ux * e, ay = a[1] - uy * e, bx = b[0] + ux * e, by = b[1] + uy * e;
+    let V = [[ax, ay], [bx, by], [bx + ox, by + oy], [ax + ox, ay + oy]];
+    if ((V[1][0] - V[0][0]) * (V[2][1] - V[0][1]) - (V[1][1] - V[0][1]) * (V[2][0] - V[0][0]) < 0) V.reverse();
+    out.push(V); }
   return out;
 }
 function trackDist(p, w) { const P = trackPts(p, 80); let d = Infinity; for (let i = 0; i < P.length - 1; i++) d = Math.min(d, segDist(w, P[i], P[i + 1])); return d; }
@@ -2015,6 +2031,9 @@ function buildWorld(m) {
   W.add({ isStatic: true, id: 'wallL', x: X0 - 0.1, y: m.H, verts: box(0.2, m.H * 3) });
   W.add({ isStatic: true, id: 'wallR', x: X1 + 0.1, y: m.H, verts: box(0.2, m.H * 3) });
   for (const p of m.parts) if (p.type === 'pulley') W.add({ isStatic: true, id: p.id, x: p.x, y: p.y, r: p.r });
+  // 軌道當成地面（solid）：曲線切成小段，每段是一塊固定薄板（見 trackPlates）
+  for (const p of m.parts) if (p.type === 'track' && p.solid) trackPlates(p).forEach((V, i) => { const mx = V.reduce((s, v) => s + v[0], 0) / 4, my = V.reduce((s, v) => s + v[1], 0) / 4;
+    W.add({ isStatic: true, id: p.id + '#' + i, x: mx, y: my, verts: V.map(v => [v[0] - mx, v[1] - my]), trackId: p.id }); });
   for (const p of m.parts) {
     if (!isBody(p)) continue;
     // 重量設成 0 的元件（例如理想的動滑輪）：物理上給一點點質量讓計算穩定，但不受重力，所以重量確實是 0
@@ -2022,10 +2041,11 @@ function buildWorld(m) {
     const def = { id: p.id, x: p.x, y: p.y, a: p.a || 0, m: meff, I: inertia(Object.assign({}, p, { m: meff })), verts: polyOf(p), group: null };
     if (light) def.gScale = 0;
     if (p.type === 'handle') { def.gScale = 0; def.noCollide = true; def.dampAll = true; }
-    if (p.type === 'mpulley' || p.type === 'wheel') def.noCollide = true;
+    if (p.type === 'mpulley') def.r = p.r;
+    if (p.type === 'wheel') def.r = p.R;   // 圓形物體：只和固定的多邊形碰撞（見 collidePairs）
     if (p.type === 'incline' && p.fixed) { def.isStatic = true; }
     if (p.type === 'wall') def.isStatic = true;
-    if (p.type === 'block' && p.onTrack && partOf(m, p.onTrack)) def.I = 1e9;   // 在軌道上的方塊：不計轉動（角度跟著軌道）
+    if (p.type === 'block' && p.onTrack && partOf(m, p.onTrack)) { def.I = 1e9; def.skipTrack = p.onTrack; }   // 貼在軌道上的方塊不和自己的軌道碰撞   // 在軌道上的方塊：不計轉動（角度跟著軌道）
     if (p.type === 'plank' && !m.leverWeight) def.gScale = 0;
     const bd = W.add(def); bd.a0 = bd.a; bodyOf[p.id] = bd;
   }
@@ -2186,6 +2206,7 @@ function drawPart(p, q, sel) {
       c.restore(); c.save();   // 軌道用世界座標畫（控制點已經包含位置）
       const P = trackPts(Object.assign({}, p, { x: q.x, y: q.y }));
       c.lineJoin = 'round'; c.lineCap = 'round';
+      if (p.solid) { c.fillStyle = 'rgba(148,163,184,.35)'; for (const V of trackPlates(Object.assign({}, p, { x: q.x, y: q.y }))) { c.beginPath(); V.forEach((v, i) => i ? c.lineTo(v[0], v[1]) : c.moveTo(v[0], v[1])); c.closePath(); c.fill(); } }   // 可以碰撞的軌道：下方畫出地面
       c.strokeStyle = 'rgba(0,0,0,.28)'; c.lineWidth = 9 * lw; c.beginPath(); P.forEach((v, i) => i ? c.lineTo(v[0] + 0.002, v[1] - 0.002) : c.moveTo(v[0] + 0.002, v[1] - 0.002)); c.stroke();
       c.strokeStyle = p.mu > 0 ? '#a16207' : '#64748b'; c.lineWidth = 7 * lw; c.beginPath(); P.forEach((v, i) => i ? c.lineTo(v[0], v[1]) : c.moveTo(v[0], v[1])); c.stroke();
       c.strokeStyle = p.mu > 0 ? '#fde68a' : '#e2e8f0'; c.lineWidth = 2.2 * lw; c.beginPath(); P.forEach((v, i) => i ? c.lineTo(v[0], v[1]) : c.moveTo(v[0], v[1])); c.stroke();
@@ -2488,14 +2509,14 @@ const SCENES = [
     story: '方塊（0.5 kg）放在光滑的圓弧軌道左上端，放手後沿著軌道來回滑動。選取軌道，可以拖曳圓點改變形狀，或調整摩擦係數。',
     ask: ['方塊能滑到右邊多高？和放手的高度比較。', '在最低點的速率和 √(2gh) 比較（h 是下降的高度）。', '把軌道的摩擦係數調成 0.1，能量－時間圖有什麼不同？', '把軌道改成拋物線或貝茲曲線，同樣高度放手，最低點速率會變嗎？'],
     build() { const m = newModel(); m.damp = 0; m.graph = true;
-      const tr = addPart(m, 'track', 0.8, 0.15, { shape: 'arc', cp: [[-0.5, 0.6], [0, 0], [0.5, 0.6]], mu: 0 });
+      const tr = addPart(m, 'track', 0.8, 0.15, { shape: 'arc', cp: [[-0.5, 0.6], [0, 0], [0.5, 0.6]], mu: 0, solid: false });
       const b = addPart(m, 'block', 0.33, 0.72, { w: 0.06, h: 0.06, m: 0.5, onTrack: tr.id }); snapToTrack(b, tr); return m; } },
   { id: 'slopes', sec: '六、功與能', icon: '<svg class="sic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5M8 21V5M4 9h4M4 13h4M4 17h4" stroke="#475569" stroke-width="1.8" fill="none" stroke-linecap="round"/><path d="M8 5c3 0 4 3 6 7s4 7 7 7" stroke="#f97316" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M8 5h-4" stroke="#475569" stroke-width="1.8" stroke-linecap="round"/></svg>', name: '同高度、不同形狀的滑道', tag: '速率只看高度',
     story: '三條光滑滑道的起點都比終點高 55 cm，形狀不同：A 直線、B 先陡後平、C 先平後陡。三個 0.5 kg 方塊同時放手，比較誰先到底、到底時多快。',
     ask: ['先預測：哪一個最先到底？到底時誰最快？', '看三個方塊的最高速率（滑出滑道前），和 √(2 × 9.8 × 0.55) m/s 比較。', '為什麼速率一樣，到達的時間卻不一樣？'],
     build() { const m = newModel(); m.damp = 0; m.graph = true;
       const defs = [[-0.6, 'line', [[-0.25, 0.55], [0.25, 0]]], [0.45, 'bezier', [[-0.25, 0.55], [-0.25, 0], [0, 0], [0.25, 0]]], [1.5, 'bezier', [[-0.25, 0.55], [0.2, 0.55], [0.25, 0.25], [0.25, 0]]]];
-      for (const [x, shape, cp] of defs) { const tr = addPart(m, 'track', x, 0.2, { shape, cp, mu: 0 }); const st = trackPts(tr, 400).find(q => q[1] <= 0.74); const b = addPart(m, 'block', st[0], st[1], { w: 0.05, h: 0.05, m: 0.5, onTrack: tr.id }); snapToTrack(b, tr); }   // 三個方塊都從同一個高度（74 cm）放手
+      for (const [x, shape, cp] of defs) { const tr = addPart(m, 'track', x, 0.2, { shape, cp, mu: 0, solid: false }); const st = trackPts(tr, 400).find(q => q[1] <= 0.74); const b = addPart(m, 'block', st[0], st[1], { w: 0.05, h: 0.05, m: 0.5, onTrack: tr.id }); snapToTrack(b, tr); }   // 三個方塊都從同一個高度（74 cm）放手
       return m; } },
   { id: 'table', sec: '五、組合與探究', icon: '🧊', name: '光滑桌面上的方塊', tag: '功與動能',
     story: '平台上放著 1 kgw 的方塊，用繩子繞過定滑輪，吊著 0.5 kgw 的重物。桌面和平台都是光滑的（沒有摩擦）。放手以後會怎樣？',
@@ -3914,6 +3935,7 @@ function renderSel() {
       box.appendChild(seg('形狀', TRACK_SHAPES, () => p.shape, v => { p.shape = v; p.cp = deep(TRACK_CP[v]); for (const b of m.parts) if (b.onTrack === p.id) snapToTrack(b, p); }));
       if (p.shape === 'line') { const r2 = el('div', 'btnrow'); const ad = el('button', 'btn sm', '＋ 轉折點'); ad.type = 'button'; ad.onclick = () => { stopWorldIfAny(); const a = p.cp[p.cp.length - 2], b = p.cp[p.cp.length - 1]; p.cp.splice(p.cp.length - 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.05]); commit(); renderPanel(); };
         const rm = el('button', 'btn sm', '－ 轉折點'); rm.type = 'button'; rm.disabled = p.cp.length <= 2; rm.onclick = () => { stopWorldIfAny(); p.cp.splice(p.cp.length - 2, 1); commit(); renderPanel(); }; r2.append(ad, rm); box.appendChild(r2); }
+      box.appendChild(toggle('讓其他物體可以碰撞（當成地面）', () => p.solid, v => p.solid = v));
       { const r3 = el('div', 'btnrow'), ab = el('button', 'btn pri sm', '＋ 放一個方塊到軌道上'); ab.type = 'button'; ab.onclick = () => addBlockOnTrack(p); r3.appendChild(ab); box.appendChild(r3); }
       box.appendChild(slider('摩擦係數 μ', 0, 0.5, 0.05, () => p.mu || 0, v => p.mu = v, v => v ? fmt(v, 2) : '0（光滑）'));
       const P = trackPts(p), ys = P.map(v => v[1]);
