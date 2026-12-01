@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>簡單機械實驗台V21</title>
+<title>簡單機械實驗台V22</title>
 <style>
 :root{--bg:#eef2f6;--card:#fff;--ink:#0f172a;--ink2:#334155;--dim:#64748b;--line:#dbe2ea;--acc:#0e7490;--accs:#cffafe;--o:#ea580c;--b:#2563eb;--g:#16a34a;--warn:#b45309}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -1846,7 +1846,8 @@ const Phys = (function () {
  * 模型是可存檔的資料（公尺、公斤、弧度）。按「播放」時由模型建立物理世界；
  * 按「重設」丟掉物理世界、回到模型。暫停後編輯，會把目前位置寫回模型。
  */
-const KGW = 9.8;
+let KGW = 9.8;   // 1 kgw 換算成牛頓＝情境的重力加速度 g（預設 9.8，可在進階設定改；g＝10 時 1 kgw＝10 N）
+function setG(m) { const g = +(m && m.g) || 9.8; KGW = g; return g; }
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const SPRING_K = 9.8 / 0.04;   // 彈簧秤預設：每 1 kgw 伸長 4 cm（245 N/m）
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -1869,7 +1870,7 @@ const PART_INFO = {
 const LIB = [['黑板上的固定元件', ['pivot', 'pulley']], ['物體', ['plank', 'block', 'incline', 'wheel', 'mpulley', 'handle']], ['功與能', ['track', 'wall']]];
 
 function newModel() { return { W: 1.6, H: 1.0, grid: 0.05, mu: 0, damp: 3, leverWeight: false, curv: true, parts: [], pins: [], ropes: [], forces: [], scales: [], n: 1 }; }
-function fixModel(m) { m.scales = m.scales || []; if (m.damp == null) m.damp = 3;
+function fixModel(m) { m.scales = m.scales || []; if (m.damp == null) m.damp = 3; setG(m);
   for (const f of m.forces) {   // 施力點不在物體上（舊檔案）→ 改成「沒有接觸物體」的力
     const p = f.part && partOf(m, f.part); if (!p) { if (f.part) { f.part = null; f.wx = f.wx || 0; f.wy = f.wy || 0; } continue; }
     const c = Math.cos(p.a || 0), s = Math.sin(p.a || 0), w = [p.x + c * f.lx - s * f.ly, p.y + s * f.lx + c * f.ly];
@@ -2022,7 +2023,7 @@ function ropeGeomModel(m, rope) { return Phys.ropeGeom({ nodes: ropeNodes(m, rop
 
 /* ---------- 建立物理世界 ---------- */
 function buildWorld(m) {
-  const W = new Phys.World({ iters: 40, mu: m.mu, damp: m.damp == null ? 3 : m.damp, curv: !!m.curv });
+  const W = new Phys.World({ iters: 40, g: setG(m), mu: m.mu, damp: m.damp == null ? 3 : m.damp, curv: !!m.curv });
   const bodyOf = {};
   const box = (w, h) => [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
   // 桌面與左右擋板（黑板框）
@@ -2284,7 +2285,7 @@ function drawSpringScale(hand, hook, L0, F, sel, kgwTxt) {
   // 刻度與指針
   c.strokeStyle = '#92400e'; c.lineWidth = 1 * lw;
   for (let k = 0; k <= 10; k++) { const x = 0.012 + k * 0.0085; c.beginPath(); c.moveTo(x, 0.013); c.lineTo(x, k % 5 ? 0.007 : 0.002); c.stroke(); }
-  const ext = Math.max(0, d - L0), px = 0.012 + Math.min(10, (F || 0) / 9.8 * 2) * 0.0085;
+  const ext = Math.max(0, d - L0), px = 0.012 + Math.min(10, (F || 0) / KGW * 2) * 0.0085;
   c.fillStyle = '#dc2626'; c.fillRect(px - 0.0015, -0.012, 0.003, 0.024);
   // 拉桿與掛勾
   const rodEnd = d; c.strokeStyle = '#475569'; c.lineWidth = 2 * lw; c.beginPath(); c.moveTo(body, 0); c.lineTo(rodEnd - 0.008, 0); c.stroke();
@@ -2357,7 +2358,7 @@ function shiftModel(m, dx, dy) {
   return m;
 }
 // 斜面：方塊改 5 kgw，角度與斜面完全一致、貼緊斜面，起點往下移（升高 10 cm 後仍完整留在斜面上）
-function inclineModel() {
+function inclineModel(sA = 0.42, sC = 0.62) {   // sA、sC：A、C 方塊沿斜面離底端的距離
   const m = cloneUM('incline'), P = id => m.parts.find(p => p.id === id);
   const put = (blk, inc, s, sc) => {   // s：方塊中心沿斜面離最低點的距離
     const b = P(blk), q = P(inc), d = q.dir, L = Math.hypot(q.base, q.H);
@@ -2367,7 +2368,7 @@ function inclineModel() {
     const S = m.scales.find(z => z.id === sc), hx = b.x + ux * b.w / 2, hy = b.y + uy * b.w / 2;
     S.hook = { part: blk, lx: d * b.w / 2, ly: 0 }; S.hand = [hx + ux * S.L0, hy + uy * S.L0];
   };
-  put('p7', 'p6', 0.42, 's11'); put('p14', 'p13', 0.62, 's16');
+  put('p7', 'p6', sA, 's11'); put('p14', 'p13', sC, 's16');
   P('p8').m = 5;
   return m;
 }
@@ -2462,10 +2463,10 @@ const SCENES = [
     story: '三個 5 kgw 的方塊：左邊放在陡的斜面上、右邊放在緩的斜面上，都用彈簧秤沿著斜面往上拉；中間的方塊直接用彈簧秤往上吊。斜面都是光滑的。',
     ask: ['三組的施力由大到小排列。', '斜面越緩，施力越大還是越小？', '施力 ÷ 重量，和「斜面高度 ÷ 斜面長度」比較看看。'],
     build() { return inclineModel(); } },
-  { id: 'inclineW', pre: true, sec: '四、斜面', icon: '⛰️', name: '斜面的功：抬高 10 cm', tag: '省力費時・功相同',
-    story: '和「斜面：坡度比較」相同的三組。彈簧秤改成等速拉，直到每個方塊都升高 10 cm（沿斜面拉的方塊，要沿著斜面走比較遠才升高 10 cm）。',
+  { id: 'inclineW', pre: true, sec: '四、斜面', icon: '⛰️', name: '斜面的功', tag: '省力費時・功相同',
+    story: '和「斜面：坡度比較」相同的三組。彈簧秤改成等速拉，直到每個方塊都升高同樣的高度（預設 10 cm，任務卡會指定 10～40 cm；沿斜面拉的方塊要沿著斜面走比較遠）。',
     ask: ['每組的手拉了多遠？哪一組最遠？', '比較每組的「作功 W」和「位能增加 ΔU」。', '盤山公路為什麼要繞來繞去？'],
-    build() { return energize(inclineModel(), 0.1); } },
+    build() { return energize(inclineModel(0.12, 0.12), 0.1); } },   // 方塊放在斜面底端附近：最多可以升高約 50 cm
   { id: 'inclineC', sec: '四、斜面', icon: '🎯', name: '斜面挑戰', tag: '預測沿斜面的力',
     story: '斜面的挑戰任務。打開右側任務卡，先預測沿光滑斜面拉方塊需要多大的力，再播放驗證。',
     ask: ['光滑斜面：施力 ÷ 物重＝斜面高 ÷ 斜邊長。'],
@@ -2479,9 +2480,9 @@ const SCENES = [
     ask: ['槓桿這部分：木條右端要多大的力？', '動滑輪這部分：又省了幾倍？', '彈簧秤的讀數和你的估算一樣嗎？'],
     build() { return cloneUM('leverMp'); } },
   { id: 'workC', sec: '五、組合與探究', icon: '🏆', name: '功的挑戰', tag: '預測距離與作功',
-    story: '總複習：先預測手要拉多遠、作功多少，再播放「等速拉」驗證。作功＝施力 × 施力點移動的距離；沒有摩擦時，也等於物體增加的位能。',
-    ask: ['1 kgw·m＝9.8 J。', '3 kgw 升高 10 cm：位能增加 3 × 9.8 × 0.1＝2.94 J。'],
-    build() { return newModel(); } },
+    story: '總複習（本情境 g＝10 m/s²）：先預測手要拉多遠、作功多少，再播放「等速拉」驗證。作功＝施力 × 施力點移動的距離；沒有摩擦時，也等於物體增加的位能。',
+    ask: ['本情境 g＝10 m/s²：1 kgw＝10 N，1 kgw·m＝10 J。', '例：3 kgw 升高 5 cm，位能增加 3 × 10 × 0.05＝1.5 J。'],
+    build() { const m = newModel(); m.g = 10; return m; } },
   { id: 'pendulum', sec: '六、功與能', icon: '🕰️', name: '單擺：力學能守恆', tag: '動能和位能互換',
     story: '0.5 kg 的擺錘用 60 cm 的繩子吊在轉軸上，從 40° 放手。阻尼設為「無」、沒有摩擦。看右側的能量－時間圖：動能、位能怎麼變？兩者加起來呢？',
     ask: ['擺錘在哪裡速率最大？哪裡最小？', '動能最大時，位能是最大還是最小？', '藍色的力學能（動能＋位能）有沒有改變？', '把阻尼改成「中」再播放一次，力學能跑到哪裡去了？'],
@@ -2707,7 +2708,7 @@ function draw() {
     const nodes = ropeNodes(m, r, app.world ? app.bodyOf : null), G = Phys.ropeGeom({ nodes });
     const T = app.world ? app.tAvg[r.id] : null;
     const wr = app.world && app.world.ropes.find(x => x.id === r.id), isSel = sel && sel.kind === 'rope' && sel.id === r.id;
-    drawRope(G, nodes, isSel, T != null && T > 1e-4 ? T : null, wr ? wr.L : r.L);
+    drawRope(G, nodes, isSel, T != null && T > 1e-4 && !app.hideRead ? T : null, wr ? wr.L : r.L);
     if (isSel && !app.world) for (const p of [G.segs[0].T1, G.segs[G.segs.length - 1].T2]) { c.strokeStyle = COL.sel; c.lineWidth = 2.4 / V.s; c.fillStyle = 'rgba(0,0,0,.3)'; circ(c, p[0], p[1], 0.014); c.fill(); c.stroke(); }
     // 調整繩子時標出每一段和水平的夾角
     const gst = app.gesture, adj = !app.world && (isSel || (gst && ((gst.type === 'ropeEnd' && gst.id === r.id) || (gst.type === 'move' && (gst.id === r.a.part || gst.id === r.b.part)))));
@@ -2737,7 +2738,7 @@ function draw() {
   for (const s of m.scales) {
     const g = scaleGeom(s); if (!g) continue; const isS = sel && sel.kind === 'scale' && sel.id === s.id;
     const d = Math.hypot(g.hand[0] - g.hook[0], g.hand[1] - g.hook[1]) || 1e-9, Fp = g.F != null ? g.F : s.k * Math.max(0, d - s.L0);   // 編輯時用伸長量估算拉力
-    drawSpringScale(g.hand, g.hook, s.L0, g.F, isS, g.F == null && !isS ? '彈簧秤' : fmtF(Fp));
+    drawSpringScale(g.hand, g.hook, s.L0, g.F, isS, g.F == null && !isS ? '彈簧秤' : app.hideRead ? '？ kgw' : fmtF(Fp));
     if (isS || (app.gesture && (app.gesture.type === 'scaleHand' || app.gesture.type === 'scaleHook') && app.gesture.id === s.id)) drawAngleMark(g.hook, [(g.hand[0] - g.hook[0]) / d, (g.hand[1] - g.hook[1]) / d], '#fde68a');
   }
   // 力
@@ -4019,9 +4020,9 @@ function renderSel() {
         box.appendChild(el('p', 'note', '角度從水平往右算起：0° 向右、90° 向上、180° 向左。手把會繞著掛勾轉到這個方向。'));
       } }
     { // 彈簧軟硬：每 1 kgw 伸長幾公分（可直接輸入）
-      const per = () => 9.8 / sc.k * 100, w = el('div', 'ctl'), lab = el('div', 'lab', '<span>彈簧：每 1 kgw 伸長</span>'), num = el('input', 'num');
+      const per = () => KGW / sc.k * 100, w = el('div', 'ctl'), lab = el('div', 'lab', '<span>彈簧：每 1 kgw 伸長</span>'), num = el('input', 'num');
       num.type = 'number'; num.min = 0.5; num.max = 20; num.step = 0.5; num.value = +per().toFixed(2);
-      num.onchange = () => { const v = clamp(+num.value || 4, 0.5, 20); stopWorldIfAny(); sc.k = 9.8 / (v / 100); commit(); renderPanel(); };
+      num.onchange = () => { const v = clamp(+num.value || 4, 0.5, 20); stopWorldIfAny(); sc.k = KGW / (v / 100); commit(); renderPanel(); };
       const row = el('div', 'numrow'), g = el('div', 'seg2');
       [[8, '軟 8 cm'], [4, '中 4 cm'], [2, '硬 2 cm']].forEach(([v, n]) => { const b = el('button', null, n); b.type = 'button'; b.setAttribute('aria-pressed', String(Math.abs(per() - v) < 0.01)); b.onclick = () => { stopWorldIfAny(); sc.k = 9.8 / (v / 100); commit(); renderPanel(); }; g.appendChild(b); });
       g.style.flex = '1'; row.append(g, num, el('span', 'unit', 'cm')); w.append(lab, row); box.appendChild(w);
@@ -4045,9 +4046,9 @@ function renderReadout() {
     rows.push(`<div class="k"><i class="o"></i>施力${m.forces.length > 1 ? ' ' + (i + 1) : ''}・${PART_INFO[p.type].name}</div><div class="v o">${F == null ? '播放後顯示' : fmtF(F)}</div>`);
     if (wf) { rows.push(`<div class="k sub">　施力點移動 s</div><div class="v sub">${cm(wf.dist)}</div>`); rows.push(`<div class="k sub">　作功 W</div><div class="v sub">${fmtE(wf.work)}</div>`); }
   });
-  m.scales.forEach((s, i) => { const g = scaleGeom(s); if (!g) return; rows.push(`<div class="k"><i class="o"></i>彈簧秤讀數${m.scales.length > 1 ? ' ' + (i + 1) : ''}</div><div class="v o">${g.F == null ? '播放後顯示' : fmtF(g.F)}</div>`);
+  m.scales.forEach((s, i) => { const g = scaleGeom(s); if (!g) return; rows.push(`<div class="k"><i class="o"></i>彈簧秤讀數${m.scales.length > 1 ? ' ' + (i + 1) : ''}</div><div class="v o">${app.hideRead ? '（先遮住）' : g.F == null ? '播放後顯示' : fmtF(g.F)}</div>`);
     if (g.ws) rows.push(`<div class="k sub">　手作的功</div><div class="v sub">${fmtE(g.ws.workHand || 0)}</div>`); });
-  m.ropes.forEach((r, i) => { const T = W ? app.tAvg[r.id] : null; rows.push(`<div class="k"><i class="y"></i>繩子張力 ${m.ropes.length > 1 ? i + 1 : ''}</div><div class="v y">${T == null ? '播放後顯示' : fmtF(Math.max(0, T))}</div>`); });
+  m.ropes.forEach((r, i) => { const T = W ? app.tAvg[r.id] : null; rows.push(`<div class="k"><i class="y"></i>繩子張力 ${m.ropes.length > 1 ? i + 1 : ''}</div><div class="v y">${app.hideRead ? '（先遮住）' : T == null ? '播放後顯示' : fmtF(Math.max(0, T))}</div>`); });
   m.parts.filter(p => p.type === 'block' || p.type === 'mpulley').forEach(p => {
     const b = W && app.bodyOf[p.id]; if (!b) return; const p0 = JSON.parse(app.saved).parts.find(x => x.id === p.id);
     rows.push(`<div class="k"><i class="b"></i>${p.hideM ? '神秘' : fmt(p.m, 2) + ' kgw '}${PART_INFO[p.type].name} 升高</div><div class="v b">${cm(b.y - p0.y)}</div>`);
@@ -4114,18 +4115,29 @@ function drawEGraph(cv) {
   line(d => d.Q, '#dc2626', 1.6); line(d => d.U, '#16a34a', 1.8); line(d => d.K, '#7c3aed', 1.8); line(d => d.K + d.U, '#2563eb', 2.6);
   g.fillStyle = '#334155'; g.fillText(app.unitE === 'J' ? '焦耳 J' : 'kgw·m', w - 52, 11);
 }
+function inclineUnder(b) {   // 方塊放在哪一個斜面上（靠近斜邊）
+  if (!b) return null; const q = poseOf(b.id) || b;
+  for (const p of app.model.parts) { if (p.type !== 'incline') continue; const s = slopeLine(p), d = segDist([q.x, q.y], s[0], s[1]); if (d < Math.max(b.w, b.h) * 0.75 + 0.02) return p; }
+  return null;
+}
 function groupTable(grp, moving) {
-  const st = groupStats(), e2 = J => app.unitE === 'J' ? fmt(J, 2) + ' J' : fmt(J / KGW, 3) + ' kgw·m', ucm = v => v == null ? '—' : fmt(v * 100, 1) + ' cm';
+  const m0 = app.model;
+  const st = groupStats(), e2 = J => app.unitE === 'J' ? fmt(J, 2) + ' J' : fmt(J / KGW, 3) + ' kgw·m', ucm = v => v == null ? '—' : fmt(v * 100, 2) + ' cm', hF = F => app.hideRead ? '？' : fmtF(F);
   const utog = `<span class="utog"><button data-ue="J" aria-pressed="${app.unitE === 'J'}">焦耳</button><button data-ue="kgw" aria-pressed="${app.unitE !== 'J'}">kgw·m</button></span>`;
   let h = `<h3><span>分組比較</span>${moving ? utog : ''}</h3>`;
   if (!app.gbase) return h + '<p class="note">裝置穩定中…（1 秒後開始等速拉）</p>';
+  if (!moving && m0.parts.some(p => p.type === 'incline')) {   // 斜面：施力 ÷ 物重 和 高 ÷ 斜邊 並排（說明斜面怎麼省力）
+    h += `<table class="gt"><tr><th>組</th><th>施力 F</th><th>物重</th><th>F ÷ 物重</th><th>高 ÷ 斜邊</th></tr>` + st.map(r => { const wt = r.load && !r.load.hideM ? r.load.m * KGW : null, inc = inclineUnder(r.load), ratio = inc ? inc.H / Math.hypot(inc.H, inc.base) : 1;
+      return `<tr><td><b class="gl">${r.label}</b></td><td>${hF(r.F)}</td><td>${wt ? fmtF(wt) : '—'}</td><td>${wt && !app.hideRead ? fmt(r.F / wt, 2) : '—'}</td><td>${inc ? `${fmt(inc.H * 100, 0)} ÷ ${fmt(Math.hypot(inc.H, inc.base) * 100, 0)}＝${fmt(ratio, 2)}` : '1（直接吊）'}</td></tr>`; }).join('') + '</table>';
+    return h + '<p class="note">光滑斜面上，施力 ÷ 物重＝斜面高 ÷ 斜邊：斜面越緩（斜邊越長），越省力。</p>';
+  }
   if (!moving) {   // 力的比較：施力、物體重、省力倍數
     h += `<table class="gt"><tr><th>組</th><th>施力 F</th><th>物體重</th><th>倍數</th></tr>` + st.map(r => { const wt = r.load && !r.load.hideM ? r.load.m * KGW : null;
-      return `<tr><td><b class="gl">${r.label}</b></td><td>${fmtF(r.F)}</td><td>${wt ? fmtF(wt) : '—'}</td><td>${wt && r.F > 0.01 ? fmt(wt / r.F, 2) + ' 倍' : '—'}</td></tr>`; }).join('') + '</table>';
+      return `<tr><td><b class="gl">${r.label}</b></td><td>${hF(r.F)}</td><td>${wt ? fmtF(wt) : '—'}</td><td>${wt && r.F > 0.01 && !app.hideRead ? fmt(wt / r.F, 2) + ' 倍' : '—'}</td></tr>`; }).join('') + '</table>';
     return h + '<p class="note">倍數 ＝ 物體重 ÷ 施力：大於 1 是省力，小於 1 是費力，等於 1 是不省力也不費力。</p>';
   }
   h += `<table class="gt"><tr><th>組</th><th>施力 F</th><th>移動 s</th><th>作功 W</th><th>升高 h</th><th>位能 ΔU</th></tr>` +
-    st.map(r => `<tr><td><b class="gl">${r.label}</b></td><td>${fmtF(r.F)}</td><td>${ucm(r.s)}</td><td class="o">${e2(r.W)}</td><td>${ucm(r.h)}</td><td class="g">${e2(r.dU)}</td></tr>`).join('') + '</table>';
+    st.map(r => `<tr><td><b class="gl">${r.label}</b></td><td>${hF(r.F)}</td><td>${ucm(r.s)}</td><td class="o">${e2(r.W)}</td><td>${ucm(r.h)}</td><td class="g">${e2(r.dU)}</td></tr>`).join('') + '</table>';
   const done = st.filter(r => r.h != null && r.h > 0.005);
   if (done.length >= 2) { const okAll = done.every(r => Math.abs(r.W - r.dU) < Math.max(0.01, 0.03 * Math.abs(r.dU)));
     h += `<div class="verdict ${okAll ? 'ok' : ''}">${okAll ? '每一組：施力作的功 W ≈ 位能增加 ΔU。越省力的組，施力點移動得越遠，<b>功並沒有減少</b>。' : '還在加速或停下中，W 和 ΔU 會有差（差的部分是動能或振動）。'}</div>`; }
@@ -4137,6 +4149,12 @@ function renderSettings() {
   box.appendChild(seg('阻尼（減少晃動）', [[0, '無'], [1, '低'], [3, '中'], [6, '高']], () => m.damp, v => m.damp = v));
   box.appendChild(el('p', 'note', '阻尼只減慢轉動和懸空物體的左右擺動，不影響等速抬起的讀數。想觀察能量守恆時可設為「無」。'));
   box.appendChild(toggle('計入木條的重量', () => m.leverWeight, v => m.leverWeight = v));
+  { const w = el('div', 'ctl'), lab = el('div', 'lab', `<span>重力加速度 g</span><b>${fmt(m.g || 9.8, 2)} m/s²</b>`), row = el('div', 'numrow'), sg = el('div', 'seg2');
+    [[9.8, '9.8'], [10, '10'], [1.6, '月球 1.6']].forEach(([v, n]) => { const b = el('button', null, n); b.type = 'button'; b.setAttribute('aria-pressed', String((m.g || 9.8) === v)); b.onclick = () => { stopWorldIfAny(); m.g = v; setG(m); commit(); renderPanel(); }; sg.appendChild(b); });
+    const num = el('input', 'num'); num.type = 'number'; num.min = 0.1; num.max = 30; num.step = 0.1; num.value = m.g || 9.8;
+    num.onchange = () => { const v = clamp(Math.round((+num.value || 9.8) * 100) / 100, 0.1, 30); stopWorldIfAny(); m.g = v; setG(m); commit(); renderPanel(); };
+    row.append(num, el('span', 'unit', 'm/s²')); w.append(lab, sg, row); box.appendChild(w);
+    box.appendChild(el('p', 'note', '1 kgw 是 1 kg 物體受到的重力，所以 g 改成 10 時 1 kgw＝10 N。彈簧秤讀數（kgw）不變，牛頓、焦耳的數字會跟著改。')); }
   box.appendChild(seg('力的單位', [['kgw', 'kgw'], ['N', 'N']], () => app.unitF, v => { app.unitF = v; }));
   box.appendChild(seg('箭頭比例', [[0.05, '1 kgw = 5 cm'], [0.1, '10 cm'], [0.2, '20 cm']], () => app.fScale, v => { app.fScale = v; }));
   { const l = el('label', 'tog'), c = el('input'); c.type = 'checkbox'; c.checked = tkOn();
@@ -4272,19 +4290,23 @@ function stepCourse(d) {
 function helpBox() {
   const m = $('#modal');
   m.innerHTML = `<div class="box helpbox" role="dialog" aria-modal="true"><div class="row"><h2>使用說明</h2><span class="sp"></span><button class="btn pri" id="hClose">關閉</button></div><div class="helpbody">
-  <h3>工作台</h3><p>綠色磁吸黑板（細格線 5 cm、粗格線 25 cm），下方是光滑桌面，左右兩邊的木框是擋板，物體碰到就會停住。</p>
+  <h3>畫面</h3><p>左邊是情境清單（依單元分區）；中間是綠色磁吸黑板（細格線 5 cm、粗格線 25 cm），下方是桌面，左右木框是擋板；右邊是任務卡、測量、功與能、情境說明和進階設定。左右兩側都可以收合，工具列有全螢幕按鈕。</p>
+  <h3>教學模式與編輯模式</h3><p>一打開是<b>教學模式</b>（🎓）：只顯示情境，學生可以操作、播放，被老師鎖定的元件不能動。按 ✏️ 切到<b>編輯模式</b>，左側才會出現「元件庫」，可以自己組裝、存成「我的情境」。</p>
+  <h3>播放控制</h3><ul><li>▶／❚❚：播放、暫停（空白鍵）。</li><li>■ 停止：物體留在目前的位置，可以調整繩子、施力點後從這裡重新開始。</li><li>↺ 重設：回到按 ▶ 之前的樣子。</li><li>1×／½×／¼×：慢動作。</li></ul>
   <h3>工具</h3><table><tr><th>工具</th><th>怎麼用</th></tr>
-  <tr><td>✋ 選取</td><td>拖曳元件移動；套在轉軸上的木條會繞轉軸轉。播放時可以直接用手抓住物體拖動。</td></tr>
-  <tr><td>➚ 畫力</td><td>在物體上拖曳畫箭頭。起點＝施力點，方向＝力的方向，長度＝大小（看「箭頭比例」）。選取後可拖曳圓點換施力點、拖曳箭頭尖改方向。</td></tr>
-  <tr><td>〰 繩子</td><td>從一個接點拖到另一個接點；經過的滑輪會自動繞過；在空白處放開會加一個拉環。</td></tr>
-  <tr><td>⚖️ 彈簧秤</td><td>從物體上拖出：起點是掛勾，放開處是手拉的位置。播放時拖曳橘色手把慢慢拉，物體停下時讀數就是平衡的拉力。</td></tr>
-  <tr><td>📌 轉軸釘</td><td>點在兩個物體重疊的地方，把它們釘在一起；只點到一個物體，就釘在黑板上。</td></tr></table>
-  <h3>施力的三種模式</h3><ul><li><b>固定力</b>：一直用同樣大小的力。力不夠就拉不動，力太大物體會越來越快。</li><li><b>等速</b>：程式自動調整力，讓施力點等速移動；課本「等速抬起」的力就用這個量。</li><li><b>跟著手</b>：播放時拖曳箭頭，施力點跟著手移動，讀數是手出的力。</li></ul>
-  <h3>功與能</h3><p>播放時計算每個力作的功 W、重力位能變化 ΔU、動能 K（有摩擦時還有熱 Q），並檢查 W ＝ ΔU ＋ K ＋ Q。等速時 K 幾乎為 0，就回到課本的「省力就費時、功不變」。</p>
-  <h3>教學建議</h3><ol><li>先讓學生預測需要多大的力，再用「等速」量。</li><li>改成「固定力」，力太小、剛好、太大各試一次，觀察動能。</li><li>比較施力點移動的距離與物體上升的距離，算 F×s 與 W×h。</li><li>把摩擦打開，看看多作的功跑到哪裡。</li></ol>
-  <h3>老師的課堂準備</h3><ol><li>在<b>編輯模式</b>組好裝置，按 💾 存成「我的情境」，寫下故事與想一想。</li><li>按情境旁的 <b>＋</b> 加入課堂清單，用 ▲▼ 排順序；工具列 ◀ ▶ 依清單切換。</li><li>選取元件時勾選「鎖定」，切到<b>上課模式</b>後學生就不能移動、刪除它；元件庫也會隱藏。</li><li>用「匯出／匯入」把情境傳給學生或其他老師。</li></ol>
-  <h3>情境快照</h3><p>按 📷 拍下目前的裝置、位置、讀數和繪圖標註（播放中也能拍）。點縮圖可以放大檢視、用 ←→ 切換；「並排比較」可以左右對照兩張；↺ 載入後按 ▶ 就從那個狀態繼續。可以匯出成文字或匯入 .json 檔。</p>
-  <p class="note">快捷鍵：P 拍快照、空白鍵 播放／暫停、Delete 刪除、Ctrl+Z 復原、Esc 回到選取。</p></div></div>`;
+  <tr><td>✋ 選取</td><td>拖曳元件移動；套在轉軸上的木條會繞轉軸轉。播放時可以直接用手抓住物體拖動。方向鍵可以微調位置（進階設定可開觸控方向鍵）。</td></tr>
+  <tr><td>⚖️ 彈簧秤</td><td>從物體上拖出：起點是掛勾，放開處是手。播放時拖曳橘色手把慢慢拉，物體停下時讀數就是平衡的拉力。選取後可改成「等速拉」，並設定停止條件「物體升高 h」。</td></tr>
+  <tr><td>➚ 畫力</td><td>在物體上拖曳畫箭頭：起點＝施力點，方向＝力的方向，長度＝大小。</td></tr>
+  <tr><td>〰 繩子</td><td>從一個接點拖到另一個接點；經過滑輪會自動繞過；在空白處放開會加一個拉環；從黑板空白處開始畫，起點會釘在黑板上。每畫完一條會回到選取工具。要移動繩子端點，先點一下繩子選取它。</td></tr>
+  <tr><td>📌 轉軸釘</td><td>點在兩個物體重疊處把它們釘在一起；只點到一個物體就釘在黑板上。木條、輪軸拖到磁吸轉軸上會自動套上。</td></tr>
+  <tr><td>⬚ 多重選取</td><td>框選整組裝置一起移動，或批次複製。</td></tr></table>
+  <h3>測量與分組比較</h3><p>畫面上有兩組以上的裝置時，會自動標 A、B、C，並在「分組比較」並排每組的施力、施力點移動 s、作功 W、升高 h、位能增加 ΔU；斜面情境改成並排「施力 ÷ 物重」和「高 ÷ 斜邊」。</p>
+  <h3>功與能單元</h3><ul><li>位能以<b>最低點</b>為零位面（畫面上的黃色虛線），功與能卡片顯示位能 U、動能 K、力學能 U＋K，有摩擦時加上熱 Q，並畫出能量－時間圖。</li><li>測量欄有「離零位面高度」和「最高速率」。</li><li><b>軌道</b>：元件庫「功與能」的〽️。選取後可換形狀（拋物線、圓弧、貝茲曲線、折線）、拖曳圓點改形狀、設摩擦係數。按「＋ 放一個方塊到軌道上」，或把方塊拖到軌道附近，方塊就會貼著軌道滑動（力學能守恆）。打開「讓其他物體可以碰撞」，軌道也是一般物體的地面。</li><li><b>障礙物</b> 🧱：固定的矩形或三角形，物體撞上會停住（動能變成熱和聲音）。</li><li>進階設定可以調重力加速度 g（預設 9.8，可設成 10 方便計算）。</li></ul>
+  <h3>任務卡</h3><ul><li>有任務的情境，右側最上方會有任務卡（預設收合）。點標題開始，按「退出任務」結束，進度會保留。</li><li><b>探究卡</b>：先預測（選好之前畫面看得到但不能操作）→ 動手觀察 → 看結果；有些步驟會先遮住讀數。<b>挑戰卡</b>：自己操作，裝置靜止後自動判定，最後答結論題。</li><li>星等：金星一次答對、銀星第二次答對、● 三次以上。每一步都能「重設這一步」或「再挑戰」，保留最好的成績。</li></ul>
+  <h3>我的紀錄、換機碼、證書</h3><ul><li>任務卡標題的「📋 紀錄」：填班級、姓名、座號，查看每一步的星等與完成時間（到秒），可以清除單一組或全部紀錄。紀錄存在這台裝置的瀏覽器，不會上傳。</li><li><b>換機碼</b>：填好姓名後產生，到另一台裝置貼上即可接續；班級、姓名、座號要一模一樣才會接續。</li><li><b>證書</b>：全部任務完成後領取，iPad 可長按存到照片。老師可在紀錄頁「核對證書」輸入證書內容檢查驗證碼。換班上課時，可在進階設定「清除這台裝置的任務紀錄」。</li></ul>
+  <h3>老師的課堂準備</h3><ol><li>在編輯模式組好裝置，按 💾 存成「我的情境」，寫下故事與想一想。</li><li>按情境旁的 ＋ 加入課堂清單；工具列 ◀ ▶ 依清單切換。</li><li>選取元件勾選「鎖定」，教學模式時學生就不能移動、刪除。</li><li>用「匯出／匯入」把情境傳給學生或其他老師；網址加 #情境代號（例如 #lever1）可以直接開到該情境。</li></ol>
+  <h3>情境快照與繪圖</h3><p>按 📷 拍下目前的裝置、讀數和標註（播放中也能拍），可以放大、並排比較、載入後接著播放。左上角「繪圖」可以在畫面上標註、量距離。</p>
+  <p class="note">快捷鍵：空白鍵 播放／暫停、P 拍快照、Delete 刪除、Ctrl+Z 復原、Esc 回到選取、方向鍵 微調（Shift 一次半格）。</p></div></div>`;
   m.hidden = false; $('#hClose').onclick = () => { m.hidden = true; }; m.onclick = e => { if (e.target === m) m.hidden = true; };
 }
 
@@ -4485,7 +4507,7 @@ const TASKSETS = {
       chk: [{ t: '播放中、裝置靜止', f: settled }],
       ex: '手在支點和方塊中間（第三類槓桿），施力臂一定比抗力臂短，一定費力。D：3 × 100 ÷ 50＝6 kgw；C 的施力臂更短，要 12 kgw。' },
     { title: '費力的槓桿有什麼好處？',
-      q: '第三類槓桿費力，為什麼鑷子、筷子還要這樣設計？', opts: ['其實也省力', '手移動一點點，前端就移動很多（省時、省距離）', '可以省功', '沒有好處'], ans: 1,
+      q: 'C、D 這種第三類槓桿費力，為什麼鑷子、筷子還要這樣設計？', opts: ['其實也省力', '手移動一點點，前端就移動很多（省時、省距離）', '可以省功', '沒有好處'], ans: 1,
       ex: '費力的槓桿可以省距離：手移動 1 cm，鑷子尖端就移動好幾公分，動作靈巧又快。下一個情境「槓桿的功」會實際量出手移動的距離。' }
   ] },
   leverW: { type: 'explore', title: '槓桿的功', steps: [
@@ -4498,7 +4520,7 @@ const TASKSETS = {
       todo: '看「分組比較」表裡每組的移動 s 和升高 h。',
       q: 'C 組（施力 1 kgw）手拉的距離是方塊升高的幾倍？', opts: ['1/3 倍', '1 倍', '3 倍', '9 倍'], ans: 2,
       chk: [{ t: '三組方塊都升高 5 cm', f: allLifted }],
-      ex: 'C 組施力只要 1/3，手卻移動了 15 cm，是升高 5 cm 的 3 倍：1 kgw × 15 cm＝3 kgw × 5 cm。A 組正好相反：費力 3 倍，手只移動約 1.7 cm。' },
+      ex: 'C 組施力只要 1/3，手卻移動了 15 cm，是升高 5 cm 的 3 倍：1 kgw × 15 cm＝3 kgw × 5 cm。A 組正好相反：費力 3 倍，手只移動約 1.67 cm（5 ÷ 3）：9 kgw × 1.67 cm ≈ 3 kgw × 5 cm。' },
     { title: '機械能不能省功？',
       q: '從三組的結果，下面哪一句正確？', opts: ['越省力的槓桿越省功', '省力的槓桿一定費距離，作功不變', '費力的槓桿比較費功', '槓桿可以讓功變大'], ans: 1,
       ex: '使用機械可以省力，或省距離，但不能省功：在沒有摩擦時，施力作的功＝物體增加的位能。' }
@@ -4601,35 +4623,38 @@ const TASKSETS = {
       q: '盤山公路、無障礙坡道是怎麼利用斜面的？寫在學習單上。',
       ex: '把坡道做得比較緩、比較長，上坡時需要的力比較小，但要走比較遠。' }
   ] },
-  inclineW: { type: 'explore', title: '斜面的功', steps: [
+  inclineW: { type: 'explore', title: '斜面的功', data: () => ({ H: [10, 20, 30, 40][Math.floor(Math.random() * 4)] }),
+    setup: (m, d) => { for (const s of m.scales) s.liftH = d.H / 100; }, steps: [
     { title: '緩坡要走多遠？', reset: true, lock: true,
-      todo: '和「斜面」相同的三組。按 ▶ 後彈簧秤先靜止 1 秒，再等速拉，直到方塊都升高 10 cm。',
-      q: 'C 組（緩坡）方塊升高 10 cm，沿斜面拉了多遠？', opts: ['10 cm', '12.5 cm', '16.7 cm'], ans: 2,
-      chk: [{ t: '按 ▶ 播放，等三組方塊都升高 10 cm 停下', f: allLifted }],
-      ex: '斜邊 100、高 60：升高 10 cm 要沿斜面走 10 × 100 ÷ 60 ≈ 16.7 cm。' },
+      todo: d => `和「斜面」相同的三組，這次三個方塊都要升高 ${d.H} cm。按 ▶ 後彈簧秤先靜止 1 秒，再等速拉，直到方塊都升高 ${d.H} cm。`,
+      q: d => `C 組（緩坡：高 60、斜邊 100）方塊升高 ${d.H} cm，沿斜面拉了多遠？`, opts: d => [`${d.H} cm`, `${fmt(d.H * 1.25, 1)} cm`, `${fmt(d.H * 100 / 60, 1)} cm`], ans: 2,
+      chk: [{ t: d => `按 ▶ 播放，等三組方塊都升高 ${d.H} cm 停下`, f: allLifted }],
+      ex: d => `斜邊 100、高 60：升高 ${d.H} cm 要沿斜面走 ${d.H} × 100 ÷ 60 ≈ ${fmt(d.H * 100 / 60, 1)} cm。A 組（斜邊 75）走 ${fmt(d.H * 1.25, 1)} cm，B 組直接吊 ${d.H} cm。` },
     { title: '作功比較',
-      q: '三組的作功？', opts: ['C 最少（最省力）', '三組一樣', 'C 最多（走最遠）'], ans: 1,
-      ex: '三組都是 4.90 J＝5 kgw 方塊升高 10 cm 增加的位能。' }
+      q: '任務 1 中，三組的作功和方塊增加的位能比較？', opts: ['C 組作功最少（最省力）', '三組作功一樣，都等於方塊增加的位能', 'C 組作功最多（走最遠）'], ans: 1,
+      ex: d => `三組作功都是 ${fmt(5 * KGW * d.H / 100, 2)} J＝5 kgw 方塊升高 ${d.H} cm 增加的位能（5 × ${fmt(KGW, 1)} × ${fmt(d.H / 100, 2)}）。斜面省力但費距離，作功不變。` }
   ] },
-  wheelIncline: { type: 'explore', title: '輪軸＋斜面', steps: [
-    { title: '先看斜面', reset: true, lock: true,
-      todo: '5 kgw 方塊在光滑斜面上（高 30 cm、斜邊 50 cm），繩子捲在輪軸的軸上（半徑 5 cm）；手用彈簧秤拉捲在輪上的繩子（半徑 10 cm）。',
-      q: '只看斜面：沿斜面拉方塊要多大的力？', opts: ['5 kgw', '3 kgw', '1.5 kgw'], ans: 1,
-      ex: '5 × 30 ÷ 50＝3 kgw。' },
+  wheelIncline: { type: 'explore', title: '輪軸＋斜面', data: () => ({ M: [5, 10, 15][Math.floor(Math.random() * 3)] }),
+    setup: (m, d) => { m.parts.find(p => p.id === 'p2').m = d.M; prestretch(m, 0.08); }, steps: [
+    { title: '先看斜面', reset: true, lock: true, hide: true,
+      todo: d => `${d.M} kgw 方塊在光滑斜面上（高 30 cm、斜邊 50 cm），繩子捲在輪軸的軸上（半徑 5 cm）；手用彈簧秤拉捲在輪上的繩子（半徑 10 cm）。這一步先遮住讀數。`,
+      q: d => `只看斜面：沿斜面拉 ${d.M} kgw 的方塊要多大的力？`, opts: d => [`${d.M} kgw`, `${fmt(d.M * 0.6, 2)} kgw`, `${fmt(d.M * 0.3, 2)} kgw`], ans: 1,
+      ex: d => `${d.M} × 30 ÷ 50＝${fmt(d.M * 0.6, 2)} kgw。` },
     { title: '再加上輪軸',
-      q: '彈簧秤的讀數是多少？', opts: ['3 kgw', '1.5 kgw', '0.75 kgw'], ans: 1,
-      chk: [{ t: '按 ▶ 播放，等裝置停下來', f: settled }],
-      ex: '輪軸再省一半：3 × 5 ÷ 10＝1.5 kgw。兩種機械一起用，省力的倍數要相乘。' }
+      q: '彈簧秤的讀數是多少？', opts: d => [`${fmt(d.M * 0.6, 2)} kgw`, `${fmt(d.M * 0.3, 2)} kgw`, `${fmt(d.M * 0.15, 2)} kgw`], ans: 1,
+      chk: [{ t: '按 ▶ 播放，等裝置停下來（讀數已顯示）', f: settled }],
+      ex: d => `輪軸再省一半：${fmt(d.M * 0.6, 2)} × 5 ÷ 10＝${fmt(d.M * 0.3, 2)} kgw。兩種機械一起用，省力的倍數要相乘。` }
   ] },
-  leverMp: { type: 'explore', title: '槓桿＋動滑輪', steps: [
-    { title: '先看槓桿', reset: true, lock: true,
-      todo: '木條左端套在轉軸上，10 kgw 方塊吊在木條中間；木條右端用動滑輪往上拉，繩子再繞過定滑輪，手用彈簧秤往下拉。',
-      q: '只看槓桿：木條右端要多大的力？', opts: ['10 kgw', '5 kgw', '2.5 kgw'], ans: 1,
-      ex: '方塊在中間（第二類槓桿），抗力臂是施力臂的一半：10 ÷ 2＝5 kgw。' },
+  leverMp: { type: 'explore', title: '槓桿＋動滑輪', data: () => ({ M: 4 + 2 * Math.floor(Math.random() * 7) }),
+    setup: (m, d) => { m.parts.find(p => p.type === 'block').m = d.M; prestretch(m, 0.08); }, steps: [
+    { title: '先看槓桿', reset: true, lock: true, hide: true,
+      todo: d => `木條左端套在轉軸上，${d.M} kgw 方塊吊在木條中間；木條右端用動滑輪往上拉，繩子再繞過定滑輪，手用彈簧秤往下拉。這一步先遮住讀數。`,
+      q: d => `只看槓桿：木條右端要多大的力？`, opts: d => [`${d.M} kgw`, `${fmt(d.M / 2, 2)} kgw`, `${fmt(d.M / 4, 2)} kgw`], ans: 1,
+      ex: d => `方塊在中間（第二類槓桿），抗力臂是施力臂的一半：${d.M} ÷ 2＝${fmt(d.M / 2, 2)} kgw。` },
     { title: '再加上動滑輪',
-      q: '彈簧秤的讀數是多少？', opts: ['5 kgw', '2.5 kgw', '1.25 kgw'], ans: 1,
-      chk: [{ t: '按 ▶ 播放，等裝置停下來', f: settled }],
-      ex: '動滑輪再省一半：5 ÷ 2＝2.5 kgw。' }
+      q: '彈簧秤的讀數是多少？', opts: d => [`${fmt(d.M / 2, 2)} kgw`, `${fmt(d.M / 4, 2)} kgw`, `${fmt(d.M / 8, 2)} kgw`], ans: 1,
+      chk: [{ t: '按 ▶ 播放，等裝置停下來（讀數已顯示）', f: settled }],
+      ex: d => `動滑輪再省一半：${fmt(d.M / 2, 2)} ÷ 2＝${fmt(d.M / 4, 2)} kgw。` }
   ] },
   pulleyC: { type: 'challenge', title: '滑輪挑戰', tasks: [
     { title: '用滑輪把方塊省力吊起',
@@ -4711,37 +4736,37 @@ const TASKSETS = {
   ] },
   workC: { type: 'challenge', title: '功的挑戰', tasks: [
     { title: '動滑輪組：距離與作功', pre: true, predict: [{ k: 's', label: '手要拉的距離', unit: 'cm' }, { k: 'W', label: '作功', unit: 'J' }],
-      data: () => ({}), build: () => sceneById('mpW').build(),
-      goal: () => 'B 組有 4 段繩子拉著動滑輪，吊著 3 kgw 的方塊。等速拉到方塊升高 10 cm，手要拉多遠？作功多少焦耳？先預測，再按 ▶ 驗證（看「分組比較」的 B 組）。',
-      hints: ['4 段繩子每段都要縮短 10 cm。', '作功＝位能增加＝3 × 9.8 × 0.1 焦耳。'],
-      check(c) { if (!allLifted()) return null; const g = groupStats().find(x => x.label === 'B'); if (!g) return null;
-        const ok = Math.abs(c.pred.s - 40) <= 1 && Math.abs(c.pred.W - 2.94) <= 0.05;
+      data: () => ({ h: 3 + Math.floor(Math.random() * 8) }), build: d => { const m = sceneById('mpW').build(); m.g = 10; for (const s of m.scales) s.liftH = d.h / 100; return m; },
+      goal: d => `本情境 g＝10 m/s²。B 組有 4 段繩子拉著動滑輪，吊著 3 kgw 的方塊。等速拉到方塊升高 ${d.h} cm，手要拉多遠？作功多少焦耳？先預測，再按 ▶ 驗證（看「分組比較」的 B 組）。`,
+      hints: d => [`4 段繩子每段都要縮短 ${d.h} cm。`, `作功＝位能增加＝3 × 10 × ${fmt(d.h / 100, 2)} 焦耳。`],
+      check(c, d) { if (!allLifted()) return null; const g = groupStats().find(x => x.label === 'B'); if (!g) return null;
+        const ok = Math.abs(c.pred.s - 4 * d.h) <= 1 && Math.abs(c.pred.W - 0.3 * d.h) <= 0.05;
         return ok ? { ok: true, msg: `實測：手拉 ${fmt(g.s * 100, 1)} cm，作功 ${fmt(g.W, 2)} J。` } : { fail: true, msg: `實測：手拉 ${fmt(g.s * 100, 1)} cm，作功 ${fmt(g.W, 2)} J；你的預測是 ${c.pred.s} cm、${c.pred.W} J。按「再挑戰」重新預測。` }; },
-      quiz: { q: '從這題可以知道（可複選）：', opts: ['作功＝施力 × 施力點移動的距離', '0.75 kgw × 40 cm＝3 kgw × 10 cm', '動滑輪組可以省功', '沒有摩擦時，作功＝物體增加的位能'], ans: [0, 1, 3] },
-      explain: () => '手拉 4 × 10＝40 cm；作功＝0.75 kgw × 0.4 m＝0.3 kgw·m＝2.94 J，等於位能增加。' },
+      quiz: { q: '從這題可以知道（可複選）：', opts: ['作功＝施力 × 施力點移動的距離', '0.75 kgw × 4 倍距離＝3 kgw × 升高的高度', '動滑輪組可以省功', '沒有摩擦時，作功＝物體增加的位能'], ans: [0, 1, 3] },
+      explain: d => `手拉 4 × ${d.h}＝${4 * d.h} cm；作功＝0.75 kgw × 10 × ${fmt(4 * d.h / 100, 2)} m＝${fmt(0.3 * d.h, 2)} J，等於位能增加 3 × 10 × ${fmt(d.h / 100, 2)}。` },
     { title: '斜面：施力與距離', pre: true, predict: [{ k: 'F', label: '施力', unit: 'kgw' }, { k: 's', label: '沿斜面拉的距離', unit: 'cm' }],
-      data: () => ({}), build: () => sceneById('inclineW').build(),
-      goal: () => 'C 組：5 kgw 方塊在光滑斜面上（高 60、斜邊 100）。等速拉到方塊升高 10 cm，施力多少？沿斜面拉多遠？先預測，再按 ▶ 驗證（看 C 組）。',
-      hints: ['施力 ÷ 物重＝高 ÷ 斜邊。', '升高 10 cm 時，沿斜面走的距離 ÷ 10＝斜邊 ÷ 高。'],
-      check(c) { if (!allLifted()) return null; const g = groupStats().find(x => x.label === 'C'); if (!g) return null;
-        const ok = Math.abs(c.pred.F - 3) <= 0.05 && Math.abs(c.pred.s - 16.7) <= 0.5;
+      data: () => ({ h: 3 + Math.floor(Math.random() * 8) }), build: d => { const m = sceneById('inclineW').build(); m.g = 10; for (const s of m.scales) s.liftH = d.h / 100; return m; },
+      goal: d => `本情境 g＝10 m/s²。C 組：5 kgw 方塊在光滑斜面上（高 60、斜邊 100）。等速拉到方塊升高 ${d.h} cm，施力多少？沿斜面拉多遠？先預測，再按 ▶ 驗證（看 C 組）。`,
+      hints: d => ['施力 ÷ 物重＝高 ÷ 斜邊。', `升高 ${d.h} cm 時，沿斜面走的距離 ÷ ${d.h}＝斜邊 ÷ 高。`],
+      check(c, d) { if (!allLifted()) return null; const g = groupStats().find(x => x.label === 'C'); if (!g) return null;
+        const ok = Math.abs(c.pred.F - 3) <= 0.05 && Math.abs(c.pred.s - d.h * 100 / 60) <= 0.5;
         return ok ? { ok: true, msg: `實測：施力 ${fmt(g.F / KGW, 2)} kgw，沿斜面拉 ${fmt(g.s * 100, 1)} cm。` } : { fail: true, msg: `實測：施力 ${fmt(g.F / KGW, 2)} kgw，拉 ${fmt(g.s * 100, 1)} cm；你的預測是 ${c.pred.F} kgw、${c.pred.s} cm。按「再挑戰」重新預測。` }; },
       quiz: { q: '斜面（可複選）：', opts: ['省力但費距離', '施力 × 沿斜面距離＝物重 × 升高的高度', '斜面越緩作功越少', '盤山公路是利用斜面'], ans: [0, 1, 3] },
-      explain: () => '施力 5 × 60 ÷ 100＝3 kgw；距離 10 × 100 ÷ 60 ≈ 16.7 cm；3 × 16.7 ≈ 5 × 10。' },
+      explain: d => `施力 5 × 60 ÷ 100＝3 kgw；距離 ${d.h} × 100 ÷ 60 ≈ ${fmt(d.h * 100 / 60, 1)} cm；3 × ${fmt(d.h * 100 / 60, 1)} ≈ 5 × ${d.h}。` },
     { title: '槓桿：距離與作功', pre: true, predict: [{ k: 's', label: 'C 組手要拉的距離', unit: 'cm' }, { k: 'W', label: '作功', unit: 'J' }],
-      data: () => ({}), build: () => sceneById('leverW').build(),
-      goal: () => 'C 組槓桿：施力臂 75 cm、抗力臂 25 cm，吊著 3 kgw。等速拉到方塊升高 5 cm，手要拉多遠？作功多少焦耳？先預測，再按 ▶ 驗證。',
-      hints: ['施力臂是抗力臂的 3 倍，手移動的距離也是 3 倍。', '作功＝3 × 9.8 × 0.05 焦耳。'],
-      check(c) { if (!allLifted()) return null; const g = groupStats().find(x => x.label === 'C'); if (!g) return null;
-        const ok = Math.abs(c.pred.s - 15) <= 0.5 && Math.abs(c.pred.W - 1.47) <= 0.05;
+      data: () => ({ h: 3 + Math.floor(Math.random() * 8) }), build: d => { const m = sceneById('leverW').build(); m.g = 10; for (const s of m.scales) s.liftH = d.h / 100; return m; },
+      goal: d => `本情境 g＝10 m/s²。C 組槓桿：施力臂 75 cm、抗力臂 25 cm，吊著 3 kgw。等速拉到方塊升高 ${d.h} cm，手要拉多遠？作功多少焦耳？先預測，再按 ▶ 驗證。`,
+      hints: d => ['施力臂是抗力臂的 3 倍，手移動的距離也是 3 倍。', `作功＝3 × 10 × ${fmt(d.h / 100, 2)} 焦耳。`],
+      check(c, d) { if (!allLifted()) return null; const g = groupStats().find(x => x.label === 'C'); if (!g) return null;
+        const ok = Math.abs(c.pred.s - 3 * d.h) <= 0.5 && Math.abs(c.pred.W - 0.3 * d.h) <= 0.05;
         return ok ? { ok: true, msg: `實測：手拉 ${fmt(g.s * 100, 1)} cm，作功 ${fmt(g.W, 2)} J。` } : { fail: true, msg: `實測：手拉 ${fmt(g.s * 100, 1)} cm，作功 ${fmt(g.W, 2)} J；你的預測是 ${c.pred.s} cm、${c.pred.W} J。按「再挑戰」重新預測。` }; },
       quiz: { q: '所有簡單機械（可複選）：', opts: ['可以省力或省距離', '不能同時省力又省距離', '可以省功', '沒有摩擦時，作功＝物體增加的位能'], ans: [0, 1, 3] },
-      explain: () => '手拉 3 × 5＝15 cm；作功＝1 kgw × 0.15 m＝0.15 kgw·m＝1.47 J。使用機械不能省功。' }
+      explain: d => `手拉 3 × ${d.h}＝${3 * d.h} cm；作功＝1 kgw × 10 × ${fmt(3 * d.h / 100, 2)} m＝${fmt(0.3 * d.h, 2)} J。使用機械不能省功。` }
   ] },
   leverC: { type: 'challenge', title: '槓桿挑戰', tasks: [
     { title: '讓 C 組讀數剛好變成 X', sigKey: 'j34',
       data: () => ({ X: [0.4, 0.6, 0.8][Math.floor(Math.random() * 3)] }),
-      goal: d => `點一下 C 組吊方塊的繩子選取它，只移動繩子上端（可以把方塊拖到繩子下方），讓 C 組彈簧秤的讀數變成 ${d.X} kgw（誤差 0.05 以內）。支點和彈簧秤不能動。`,
+      goal: d => `先按 ■ 停止（播放中不能調整繩子）。點一下 C 組吊方塊的繩子選取它，只移動繩子上端（可以把方塊拖到繩子下方），讓 C 組彈簧秤的讀數變成 ${d.X} kgw（誤差 0.05 以內），調好再按 ▶。支點和彈簧秤不能動。`,
       hints: ['施力 × 施力臂＝抗力 × 抗力臂。目標讀數已知，抗力臂應該是多少？', 'C 組施力臂是 75 cm，抗力臂＝讀數 × 75 ÷ 3。木條上每 2.5 cm 有一個接點。'],
       check(c, d) {
         if (sig({ pins: ['j34'], scales: ['s7'] }) !== c.sig) return { msg: '這題只能移動吊方塊的繩子：支點或彈簧秤掛勾被移動了，請按「重新開始這題」。' };
@@ -4755,7 +4780,7 @@ const TASKSETS = {
     { title: '先預測，再驗證', predict: true, sigKey: 'j35',
       data: () => { const d = [12.5, 25, 37.5][Math.floor(Math.random() * 3)]; return { d, F: 3 * d / 50 }; },
       goal: d => `B 組支點在木條中間。如果把 3 kgw 的方塊掛在支點左邊 ${d.d} cm 處，彈簧秤讀數會是多少？先輸入預測，再選取 B 組的繩子、移動上端、播放驗證。`,
-      hints: ['施力 × 施力臂＝抗力 × 抗力臂。B 組的施力臂是幾公分？', 'B 組施力臂 50 cm，讀數＝3 × 抗力臂 ÷ 50。'],
+      hints: ['施力 × 施力臂＝抗力 × 抗力臂。木條全長 100 cm，支點在中間，B 組的施力臂是幾公分？', 'B 組施力臂 50 cm（木條一半），讀數＝3 × 抗力臂 ÷ 50。'],
       check(c, d) {
         if (sig({ pins: ['j35'], scales: ['s33'] }) !== c.sig) return { msg: '這題只能移動吊方塊的繩子：支點或彈簧秤掛勾被移動了，請按「重新開始這題」。' };
         const h = hangArm('r36', 'p29', 'p30', 'j35', c.base.r36); if (!h || !h.moved) return null;
@@ -4821,7 +4846,9 @@ function tkEnter(i, forceReset) {
   const item = S.type === 'explore' ? S.steps[i] : S.tasks[i];
   if (S.type === 'challenge') { if (forceReset || !rt.st[i]) rt.st[i] = { data: item.data(), hint: 0, tries: 0 }; }
   else if (forceReset || !rt.st[i]) rt.st[i] = { pred: null, res: null, tick: {}, h: { s0: app.evStop || 0, r0: app.evReset || 0 } };
-  if (forceReset || item.reset || S.type === 'challenge') { TK.loading = true; loadScene(id); TK.loading = false; }
+  if (S.type === 'explore' && S.data && (!rt.d || (forceReset && item.reset))) rt.d = S.data();   // 隨機出題：整張卡共用（按「重設這一步」換一題）
+  if (forceReset || item.reset || S.type === 'challenge') { TK.loading = true; loadScene(id); TK.loading = false;
+    if (S.type === 'explore' && S.setup) { S.setup(app.model, rt.d || {}); commit(); renderPanel(); } }
   if (S.type === 'challenge' && item.build) { stopWorld(); app.model = item.build(rt.st[i].data); fixModel(app.model); if (item.pre) prestretch(app.model, item.pre === 'cap' ? 0.08 : 0); app.model.glab = null; app.sel = null; app.hist = { stack: [], idx: -1 }; commit(); app.fitContent = true; fitView(); renderPanel(); updateToolbar(); }
   const r = rt.st[i]; r.base = { r28: ropeLx('r28', 'p2'), r36: ropeLx('r36', 'p29'), r45: ropeLx('r45', 'p37') };
   r.sig = { j34: sig({ pins: ['j34'], scales: ['s7'] }), j35: sig({ pins: ['j35'], scales: ['s33'] }), j44: sig({ pins: ['j44'], scales: ['s42'] }) };
@@ -4829,6 +4856,7 @@ function tkEnter(i, forceReset) {
 }
 // 預測鎖：還沒選預測前，畫面與播放鍵鎖住
 function tkLock() {
+  { const S = tkSet(), i = S ? tkP(app.sceneId).i : 0, st = S && S.type === 'explore' && S.steps[i]; const h = !!(st && st.hide && !TK.fold); if (h !== !!app.hideRead) { app.hideRead = h; renderReadout(); } }   // 這一步要遮住讀數
   let L = $('#tlock'); const on = tkLocked();
   if (!L) { L = el('div', 'tlock'); L.id = 'tlock'; L.innerHTML = '<div><b>🔒 先觀察畫面，在任務卡選好你的預測</b><span>選好後才能操作和播放</span></div>'; $('#stage').appendChild(L); }
   L.hidden = !on; $('#playBtn').disabled = on;
@@ -4850,15 +4878,16 @@ function pills(list, i, prog, kind) {
 }
 function renderExplore(box, S, i) {
   const id = app.sceneId, p = tkP(id), st = S.steps[i], r = tkRT(id).st[i] || { pred: null, res: null, tick: {} };
-  const chk = (st.chk || []).map((c, k) => ({ t: c.t, ok: !!r.tick[k] }));
+  const D = tkRT(id).d || {}, V = x => typeof x === 'function' ? x(D) : x, opts = V(st.opts);
+  const chk = (st.chk || []).map((c, k) => ({ t: V(c.t), ok: !!r.tick[k] }));
   const allOk = chk.every(c => c.ok), ready = (st.opts ? r.pred != null : true) && allOk;
   let h = `<h3><span>任務卡・探究</span><span class="sub">${TK.fold ? '點這裡開始任務' : esc(S.title)}</span><button type="button" class="trec" data-rec title="我的紀錄、換機碼、證書">📋 紀錄</button></h3>${pills(S.steps, i, p.s, '步驟')}`;
   h += `<div class="tstep"><div class="tt">步驟 ${i + 1}／${S.steps.length}：${esc(st.title)}</div>`;
-  if (st.todo) h += `<p class="todo">${esc(st.todo)}</p>`;
-  h += `<p class="tq">${esc(st.q)}</p>`;
-  if (st.opts) h += `<div class="topts">${st.opts.map((o, k) => `<button type="button" class="topt${r.pred === k ? ' on' : ''}${r.res === true && k === st.ans ? ' right' : ''}" data-opt="${k}" ${r.res === true ? 'disabled' : ''}>${esc(o)}</button>`).join('')}</div>`;
+  if (st.todo) h += `<p class="todo">${esc(V(st.todo))}</p>`;
+  h += `<p class="tq">${esc(V(st.q))}</p>`;
+  if (opts) h += `<div class="topts">${opts.map((o, k) => `<button type="button" class="topt${r.pred === k ? ' on' : ''}${r.res === true && k === st.ans ? ' right' : ''}" data-opt="${k}" ${r.res === true ? 'disabled' : ''}>${esc(o)}</button>`).join('')}</div>`;
   if (chk.length) h += `<ul class="tchk">${chk.map(c => `<li class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.t)}</li>`).join('')}</ul>`;
-  if (r.res === true || (!st.opts && r.res === 'open')) h += `<div class="tfb ok">${st.opts ? '<b>答對了！</b>' : ''}${esc(st.ex)}</div>`;
+  if (r.res === true || (!st.opts && r.res === 'open')) h += `<div class="tfb ok">${st.opts ? '<b>答對了！</b>' : ''}${esc(V(st.ex))}</div>`;
   else if (r.res === false) h += '<div class="tfb no"><b>再想想。</b>可能還沒觀察清楚，改選一個答案後再看結果。</div>';
   h += '<div class="tbtns">';
   if (r.res !== true && r.res !== 'open') h += `<button type="button" class="btn pri sm" id="tSee" ${ready ? '' : 'disabled'}>${st.opts ? '我觀察好了，看結果' : '看說明'}</button>`;
@@ -4890,7 +4919,8 @@ function renderChallenge(box, S, i) {
   }
   if (t.add && r.stage !== 'done') h += `<div class="tadd"><span>需要的元件：</span>${t.add.map((a, k) => `<button type="button" class="btn sm" data-add="${k}">＋${esc(a[1])}</button>`).join('')}</div>`;
   if (t.input && r.stage !== 'quiz' && r.stage !== 'done') h += r.ans == null ? `<div class="tpred"><label>${esc(t.input)}：<input type="number" id="tAns" step="0.05" min="0" inputmode="decimal"> kgw</label><button type="button" class="btn pri sm" id="tAnsGo">送出</button></div>` : `<p class="tq">你輸入：<b>${r.ans} kgw</b>（裝置停穩後判定）</p>`;
-  if (r.hint) h += `<ol class="thint">${t.hints.slice(0, r.hint).map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
+  const HN = typeof t.hints === 'function' ? t.hints(d) : t.hints;
+  if (r.hint) h += `<ol class="thint">${HN.slice(0, r.hint).map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
   if (r.stage === 'quiz' || r.stage === 'done') {
     h += `<div class="tfb ok"><b>達成！</b>${esc(r.msg || '')}</div>`;
     if (r.stage === 'quiz') {
@@ -4901,7 +4931,7 @@ function renderChallenge(box, S, i) {
   else if (!(t.predict && r.pred == null)) h += '<p class="note">完成操作後按 ▶ 播放，裝置靜止後會自動判定。</p>';
   h += '<div class="tbtns">';
   if (r.stage === 'quiz') h += '<button type="button" class="btn pri sm" id="tQz">送出答案</button>';
-  if (r.stage !== 'quiz' && r.stage !== 'done' && r.hint < t.hints.length) h += `<button type="button" class="btn sm" id="tHint">提示（${r.hint + 1}／${t.hints.length}）</button>`;
+  if (r.stage !== 'quiz' && r.stage !== 'done' && r.hint < HN.length) h += `<button type="button" class="btn sm" id="tHint">提示（${r.hint + 1}／${HN.length}）</button>`;
   h += `<button type="button" class="btn sm" id="tReset">${r.fail || r.stage === 'done' ? '再挑戰' : '重新開始這題'}</button>`;
   if (i < S.tasks.length - 1) h += '<button type="button" class="btn sm" id="tNext">下一題 →</button>';
   h += '</div></div>';
