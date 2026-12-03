@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>cosmos simulator</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- WebGL 3D 主畫布容器 -->
+  <div id="canvas-container" aria-label="3D 宇宙與星空模擬畫布"></div>
+
+  <!-- 2D 標籤覆蓋層（天體名稱、方位標示、走廊尺標、剖面圈層） -->
+  <div id="label-overlay" class="hud-layer" aria-hidden="true"></div>
+
+  <!-- Toast 狀態通知橫幅 -->
+  <div id="toast-banner" class="hud-layer glass-panel hidden" role="status" aria-live="polite"></div>
+
+  <!-- 頂部 HUD：標題、當前尺度指標、模式切換、比例尺標、快照與設定 -->
+  <header id="top-hud" class="hud-layer glass-panel">
+    <div class="brand-block">
+      <h1 class="brand-title">cosmos simulator</h1>
+      <span id="scale-readout" class="scale-pill">L4 · 外太陽系 30 AU</span>
+      <button
+        id="btn-speak-scale"
+        class="hud-btn small"
+        type="button"
+        title="語音朗讀目前宇宙尺度層級解說"
+      >
+        🔊 尺度解說
+      </button>
+    </div>
+
+    <nav class="mode-switch" aria-label="觀測與比例模式切換">
+      <button id="btn-mode-space" class="hud-btn active" type="button">太空自由視角</button>
+      <button id="btn-mode-ground" class="hud-btn" type="button">地面觀星模式</button>
+      <button
+        id="btn-corridor-toggle"
+        class="hud-btn"
+        type="button"
+        title="切換「教學視覺比例」與「真實比例 + 1 AU = 1 m 走廊尺標」"
+      >
+        1 AU = 1 m 尺標
+      </button>
+      <button id="btn-parallax-toggle" class="hud-btn" type="button" title="切換天球投影與 3D 視差展開">
+        3D 視差展開
+      </button>
+      <button id="btn-gyro-toggle" class="hud-btn hidden" type="button" title="AR 陀螺儀舉起觀星">
+        🧭 AR 陀螺儀
+      </button>
+    </nav>
+
+    <div class="utility-actions">
+      <button id="btn-presets-toggle" class="hud-btn" type="button">快速視景 / 書籤</button>
+      <button id="btn-snapshot" class="hud-btn" type="button" title="匯出乾淨無介面 PNG 畫面快照">
+        📸 快照 PNG
+      </button>
+      <button id="btn-settings-toggle" class="hud-btn" type="button" aria-expanded="false">
+        ⚙ 設定
+      </button>
+    </div>
+  </header>
+
+  <!-- 地面觀星專屬控制列（僅於地面觀星模式顯示：緯度調整、快速方位、AR 陀螺儀舉起觀星與飛回太空） -->
+  <section id="ground-bar" class="hud-layer glass-panel hidden" aria-label="地面觀星方位與陀螺儀控制">
+    <div class="ground-loc-group">
+      <span id="lat-readout" class="ground-badge">📍 北緯 23.7°（台灣）</span>
+      <input
+        id="lat-slider"
+        type="range"
+        min="-89"
+        max="89"
+        step="0.5"
+        value="23.7"
+        aria-label="調整觀測者緯度"
+      />
+      <span id="moon-readout" class="ground-badge gold">🌙 月相計算中</span>
+    </div>
+    <div class="ground-compass-btns">
+      <button type="button" class="hud-btn small" data-look-az="0" data-look-alt="24">看北(北極星)</button>
+      <button type="button" class="hud-btn small" data-look-az="90" data-look-alt="18">看東(東升)</button>
+      <button type="button" class="hud-btn small" data-look-az="180" data-look-alt="32">看南(黃道)</button>
+      <button type="button" class="hud-btn small" data-look-az="270" data-look-alt="18">看西(西落)</button>
+      <button type="button" class="hud-btn small" data-look-az="1" data-look-alt="89" id="btn-look-zenith">天頂</button>
+      <button type="button" class="hud-btn small" id="btn-ground-gyro" title="開啟手機/平板陀螺儀舉起觀星">
+        🧭 AR 陀螺儀觀星
+      </button>
+      <button type="button" class="hud-btn small active" id="btn-fly-to-space">🚀 飛出地球回太空</button>
+    </div>
+  </section>
+
+  <!-- 右側可收合設定抽屜（預設 collapsed 收合，適配 iPad 與手機觸控） -->
+  <aside id="settings-drawer" class="hud-layer glass-panel collapsed" aria-label="圖層與觀測設定">
+    <div class="drawer-header">
+      <h2>觀測與教學圖層設定</h2>
+      <button id="btn-settings-close" class="icon-btn" type="button" aria-label="關閉設定">✕</button>
+    </div>
+    <div id="settings-content" class="drawer-body"></div>
+  </aside>
+
+  <!-- 快速視景與場景書籤彈出面板（含 localStorage 保存與 JSON 匯出/匯入） -->
+  <section id="presets-panel" class="hud-layer glass-panel hidden" aria-label="快速視景與場景書籤">
+    <div class="drawer-header">
+      <h2>快速視景與場景書籤</h2>
+      <button id="btn-presets-close" class="icon-btn" type="button" aria-label="關閉面板">✕</button>
+    </div>
+    <div id="presets-content" class="presets-body"></div>
+  </section>
+
+  <!-- 資訊詳情卡片（行星三頁籤含重力換算與 3D 剖面 / 星座故事與亮星跳轉 / 深空天體） -->
+  <section id="info-card" class="hud-layer glass-panel hidden" aria-live="polite"></section>
+
+  <!-- 底部整合控制塢（Star Walk 風格：上排 6 層對數尺度滑桿 + 下排完整年/月/日/時/分時間軸與流速控制） -->
+  <footer id="bottom-dock" class="hud-layer glass-panel" aria-label="宇宙尺度滑桿與天文時間引擎">
+    <!-- 底部尺度滑桿列（太空模式顯示） -->
+    <div id="scale-dock-row" class="dock-scale-row">
+      <span class="dock-label">宇宙尺度</span>
+      <div id="scale-buttons" class="scale-buttons-horiz"></div>
+      <input
+        id="scale-slider"
+        type="range"
+        min="0"
+        max="5.99"
+        step="0.01"
+        value="3.5"
+        aria-label="底部六層對數縮放滑桿"
+      />
+      <span id="scale-span-hint" class="scale-span-hint">半徑約 30 AU（海王星軌道）</span>
+    </div>
+
+    <!-- 底部時間軸與流速控制列 -->
+    <div id="time-dock-row" class="dock-time-row">
+      <div class="ymdhm-group" title="直接輸入或微調年/月/日/時/分">
+        <input id="inp-year" type="number" min="1900" max="2150" aria-label="年" class="dt-part year" />
+        <span>/</span>
+        <input id="inp-month" type="number" min="1" max="12" aria-label="月" class="dt-part" />
+        <span>/</span>
+        <input id="inp-day" type="number" min="1" max="31" aria-label="日" class="dt-part" />
+        <input id="inp-hour" type="number" min="0" max="23" aria-label="時" class="dt-part" />
+        <span>:</span>
+        <input id="inp-minute" type="number" min="0" max="59" aria-label="分" class="dt-part" />
+        <input id="date-time-input" type="datetime-local" aria-label="日曆快速選擇器" class="dt-picker-icon" />
+        <button id="btn-time-now" class="hud-btn small" type="button" title="回到系統現在時刻">現在</button>
+      </div>
+
+      <div class="time-steps">
+        <button class="hud-btn small" data-step-hours="-24" type="button">-1天</button>
+        <button class="hud-btn small" data-step-hours="-1" type="button">-1時</button>
+        <button id="btn-play-pause" class="hud-btn small active" type="button">⏸ 暫停</button>
+        <button class="hud-btn small" data-step-hours="1" type="button">+1時</button>
+        <button class="hud-btn small" data-step-hours="24" type="button">+1天</button>
+      </div>
+
+      <div class="time-speeds">
+        <button class="hud-btn small speed-btn active" data-speed="1" type="button">1×</button>
+        <button class="hud-btn small speed-btn" data-speed="60" type="button">60×</button>
+        <button class="hud-btn small speed-btn" data-speed="3600" type="button">3600×</button>
+        <button class="hud-btn small speed-btn" data-speed="86400" type="button">每天</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- 主程式入口（ES Module） -->
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
