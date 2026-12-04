@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="太陽與季節">
-<title>太陽視運動與季節模擬器V3</title>
+<title>太陽視運動與季節模擬器V4</title>
 <!--
   太陽視運動與季節模擬器（第一階段）
   ─────────────────────────────────────────────
@@ -354,6 +354,35 @@ body.pinning .pane { cursor: crosshair; }
 #setBody .presetRow { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
 #setBody .hint { color: var(--text-2); font-size: 13px; margin: 4px 0; line-height: 1.6; }
 @media (max-width: 640px) { #setBody .grid2 { grid-template-columns: 1fr; } #setBody .srow { grid-template-columns: 1fr; } }
+
+/* ---------- 鏡頭定位面板 ---------- */
+.pane .head .adjb { width: 28px; padding: 0; justify-content: center; font-size: 15px; }
+.pane .head .adjb.active { box-shadow: inset 0 0 0 2px var(--sun); }
+.pane .head .adjb.on { background: var(--sun); }
+.adjPanel { position: absolute; inset: 0; z-index: 3; display: none; pointer-events: none; }
+.adjPanel.show { display: block; }
+.adjBar { position: absolute; left: 4px; right: 4px; top: 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; pointer-events: auto;
+  background: color-mix(in srgb, var(--chrome) 62%, transparent); backdrop-filter: blur(2px); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 3px 5px; font-size: 12px; zoom: var(--ui-zoom, 1); width: fit-content; max-width: calc(100% - 8px); }
+.adjBar .btn { height: 22px; padding: 0 6px; font-size: 12px; }
+.adjBar .chk2 { display: flex; align-items: center; gap: 2px; font-size: 12px; }
+.adjNums { display: flex; flex-wrap: wrap; gap: 3px 6px; order: 9; }
+.adjF { display: flex; align-items: center; gap: 2px; font-size: 12px; }
+.adjF.axx span { color: #e53935; font-weight: 700; } .adjF.axy span { color: #43a047; font-weight: 700; } .adjF.axz span { color: #1e88e5; font-weight: 700; }
+.adjF input { width: 60px; height: 22px; font-size: 12px; padding: 0 2px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg, #fff); color: inherit; }
+.adjPanel:not(.fixed) .adjNums input { color: var(--text-2); }
+.adjGz { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; touch-action: none; overflow: visible;
+  filter: drop-shadow(0 0 1.2px rgba(255,255,255,.95)) drop-shadow(0 0 1px rgba(0,0,0,.35)); }
+.adjGz .gzRing { fill: none; stroke-width: 2.4; }
+.adjGz .gzHit { fill: none; stroke: transparent; stroke-width: 16; cursor: grab; pointer-events: stroke; }
+.adjGz .gzHit.act { stroke: rgba(253,216,53,.35); cursor: grabbing; }
+.adjGz .gzArrow { stroke-width: 3.6; stroke-linecap: round; }
+.adjGz .gzNeg { stroke-width: 1.8; stroke-dasharray: 4 4; opacity: .6; }
+.adjGz .gzTxt { font: 700 13px system-ui, sans-serif; pointer-events: none; }
+.adjGz .gzTip { pointer-events: none; }
+.adjGz .gzDot { fill: #fff; stroke: #555; stroke-width: 1.5; }
+.adjBar.fold .adjNums { display: none; }
+.adjBar .btn.on { background: var(--sun); }
+.adjGz .gzDot { cursor: move; pointer-events: all; }
 
 </style>
 </head>
@@ -1305,8 +1334,11 @@ class OrbitCam {
   }
   rotate(dx, dy) { this.yaw -= dx * 0.008; this.pitch = Math.max(this.minPitch, Math.min(this.maxPitch, this.pitch + dy * 0.008)); }
   zoom(f) { this.dist = Math.max(this.minDist, Math.min(this.maxDist, this.dist * f)); }
-  get() { return { yaw: this.yaw, pitch: this.pitch, dist: this.dist }; }
-  setFrom(o) { if (!o) return; if (o.yaw != null) this.yaw = o.yaw; if (o.pitch != null) this.pitch = o.pitch; if (o.dist != null) this.dist = o.dist; }
+  get() { return { yaw: this.yaw, pitch: this.pitch, dist: this.dist, target: this.target.toArray().map(v => Math.round(v * 1000) / 1000) }; }
+  setFrom(o) {
+    if (!o) return; if (o.yaw != null) this.yaw = o.yaw; if (o.pitch != null) this.pitch = o.pitch; if (o.dist != null) this.dist = o.dist;
+    if (Array.isArray(o.target) && o.target.length === 3 && o.target.every(isFinite)) this.target.fromArray(o.target);   // 旋轉中心（例如天球側視的中心較高）
+  }
 }
 
 /** 某地某日的太陽軌跡取樣（每 step 分鐘），回傳 [{ms, alt, az}] */
@@ -1565,7 +1597,9 @@ class View {
   render(renderer) {
     this.labels.begin();
     this.update();
+    if (this.applyAdj) this.applyAdj();   // 鏡頭定位（camadj.js）
     this.applyPan();
+    if (this.afterCam) this.afterCam();   // 鏡頭確定後才畫操縱器（位置才會正確）
     this.labels.sweep();
     renderer.render(this.scene, this.camera);
     this.labels.project(this.camera, this.w, this.h);
@@ -2423,7 +2457,7 @@ class SpinView extends View {
     this.oc = new OrbitCam(this.camera, { yaw: 0, pitch: 0.3, dist: 17, minDist: 7, maxDist: 60 });
     if (this.cfg.cam) { this.mode = this.cfg.cam.mode || this.mode; this.oc.setFrom(this.cfg.cam); }
     if (this.mode === 'observer' && !state.link) this.mode = 'side';
-    if (state.link) this.mode = 'observer';
+    else if (state.link && !this.cfg.cam) this.mode = 'observer';   // 連動時預設觀察者背後；快照或場景存的鏡頭模式（側視、北極上方、自由…）要保留
   }
   /** 畫某緯度圈：白天段、夜晚段不同顏色；回傳白天段比例 */
   latCircle(lat, M, sd, dayCol, nightCol, r) {
@@ -2789,6 +2823,266 @@ class PersonView extends View {
 const VIEW_CLASSES = { orbit: OrbitView, ground: GroundView, sphere: SphereView, spin: SpinView, person: PersonView };
 
 /* =====================================================================
+ * 【鏡頭定位工具】每個視窗可個別設定鏡頭的座標與角度（類似 3D 軟體的 pivot 操縱器）
+ * 鏡頭架在一個「旋轉中心」上，三組數值互不影響：
+ *   X、Y、Z：旋轉中心的位置（0,0,0＝該視角平常拖曳旋轉的中心，OrbitCam.target）
+ *   水平、俯仰、傾斜：鏡頭繞旋轉中心的角度（只改角度，X、Y、Z 不會跟著變）
+ *   距離：鏡頭到旋轉中心的距離（0＝在旋轉中心上原地轉頭；地球人視角預設為 0）
+ *  ・拖曳箭頭＝搬動旋轉中心（畫面跟著手走）；拖曳圓環＝繞旋轉中心轉；滾輪／雙指＝改距離。
+ *  ・一旦拖曳或輸入，鏡頭就固定（取代該視角原本的鏡頭）；取消「套用」可暫時回到原本鏡頭。
+ * 數值存在 state.panes[i].adj = { on, p:[x,y,z], r:[水平,俯仰,傾斜]（度）, d:距離 }，跟著快照、場景一起儲存。
+ * 軸向同各視角的世界座標（公轉：y＝黃道北；地面：x＝東、y＝天頂、−z＝北；以此類推）。
+ * ===================================================================== */
+const ADJ_FIELDS = [['px', 'X', 2], ['py', 'Y', 2], ['pz', 'Z', 2], ['yaw', '水平', 1], ['pitch', '俯仰', 1], ['roll', '傾斜', 1], ['d', '距離', 2]];
+const ADJ_AX = [{ k: 'x', v: [1, 0, 0], c: '#e53935' }, { k: 'y', v: [0, 1, 0], c: '#43a047' }, { k: 'z', v: [0, 0, 1], c: '#1e88e5' }];
+const adjOn = a => !!(a && a.on && Array.isArray(a.p) && Array.isArray(a.r));
+const D2R = Math.PI / 180;
+
+/** 視角平常的旋轉中心（OrbitCam.target）；沒有的視角（地球人視角）以原點為準 */
+function adjPivot(p) { return p.view && p.view.oc ? p.view.oc.target.clone() : null; }
+const adjBase = p => adjPivot(p) || new THREE.Vector3();
+function poseQuat(r) { return new THREE.Quaternion().setFromEuler(new THREE.Euler(r[1] * D2R, r[0] * D2R, r[2] * D2R, 'YXZ')); }
+const quatR = q => { const e = new THREE.Euler().setFromQuaternion(q, 'YXZ'); return [e.y / D2R, e.x / D2R, e.z / D2R]; };
+/** 目前鏡頭 → 數值：距離＝鏡頭到平常旋轉中心的距離，旋轉中心放在鏡頭正前方這個距離處 */
+function camPose(cam, pane) {
+  const pv = adjPivot(pane), d = pv ? cam.position.distanceTo(pv) : 0;
+  const center = cam.position.clone().addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), d);
+  return { p: center.sub(adjBase(pane)).toArray(), r: quatR(cam.quaternion), d };
+}
+/** 數值 → 旋轉中心、鏡頭位置（世界座標） */
+const adjCenterW = (p, a) => new THREE.Vector3().fromArray(a.p).add(adjBase(p));
+const adjCamW = (p, a) => adjCenterW(p, a).add(new THREE.Vector3(0, 0, a.d || 0).applyQuaternion(poseQuat(a.r)));
+
+/** 在各視角算好鏡頭之後呼叫：有設定就套用固定的鏡頭姿態；面板開著時同步數字與操縱器 */
+View.prototype.applyAdj = function () {
+  const a = this.cfg && this.cfg.adj, c = this.camera;
+  if (adjOn(a)) { c.position.copy(adjCamW(this.pane, a)); c.quaternion.copy(poseQuat(a.r)); c.updateMatrixWorld(); }
+};
+/** 鏡頭（含平移）都確定之後：更新矩陣再畫操縱器，否則會用到上一格畫面的鏡頭，重設後位置不會歸位 */
+View.prototype.afterCam = function () {
+  if (!this.pane.adjEl || !this.pane.adjEl.classList.contains('show')) return;
+  this.camera.updateMatrixWorld(); drawAdj(this.pane);
+};
+/** 取得（必要時建立）這個視窗的固定鏡頭：第一次操作時從目前畫面接手 */
+function adjTake(p) {
+  const cfg = state.panes[p.idx], a0 = cfg.adj;
+  if (a0 && Array.isArray(a0.p) && Array.isArray(a0.r)) { a0.on = true; return a0; }   // 暫停中的定位：恢復原數值
+  cfg.adj = Object.assign({ on: true }, camPose(p.view.camera, p));
+  return cfg.adj;
+}
+/** 拖曳 1 像素移動的距離：讓旋轉中心附近的物體剛好跟著手指移動同樣的像素 */
+const adjScale = p => { const c = p.view.camera, a = state.panes[p.idx].adj, D = Math.max(0.5, a && a.d ? a.d : c.position.length()); return 2 * D * Math.tan(c.fov * D2R / 2) / Math.max(1, p.view.h); };
+
+/** 繞旋轉中心轉：只改角度（R：世界座標中的旋轉） */
+function adjSpin(p, a, R) {
+  const nq = R.clone().multiply(poseQuat(a.r));
+  if (Math.abs(new THREE.Vector3(0, 0, -1).applyQuaternion(nq).y) > 0.9998) return;   // 避免轉過正上方／正下方而翻面
+  a.r = quatR(nq);
+}
+/** 視窗內拖曳／縮放：固定鏡頭時，繞旋轉中心轉（只改角度）、改距離（回傳 true 表示已處理） */
+function adjRotate(p, dx, dy) {
+  const a = state.panes[p.idx].adj; if (!adjOn(a)) return false;
+  const orbit = (a.d || 0) > 0.01, k = orbit ? 0.008 : 0.004;   // 與各視角平常的拖曳靈敏度相近
+  adjSpin(p, a, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -dx * k));
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(poseQuat(a.r));
+  adjSpin(p, a, new THREE.Quaternion().setFromAxisAngle(right, orbit ? -dy * k : dy * k));
+  invalidate(); return true;
+}
+function adjZoom(p, f) {
+  const a = state.panes[p.idx].adj; if (!adjOn(a)) return false;
+  if ((a.d || 0) > 0.01) a.d = Math.max(0.3, a.d * f);
+  else a.p = new THREE.Vector3().fromArray(a.p).addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(poseQuat(a.r)), (1 - f) * 2).toArray();   // 原地轉頭模式：往前走
+  invalidate(); return true;
+}
+const wrap180 = v => ((v + 180) % 360 + 360) % 360 - 180;
+
+/* ---------- 面板 ---------- */
+const GZ = 210, GC = GZ / 2, GL = 72, GR = 56;   // 操縱器大小、中心、箭頭長、圓環半徑
+function adjPanel(p) {
+  if (p.adjEl) return p.adjEl;
+  // 直接疊在視窗上：中央是透明的操縱器（只有箭頭、圓環可點），上方一條精簡數字列
+  const el = document.createElement('div'); el.className = 'adjPanel';
+  el.innerHTML = `<svg class="adjGz" width="${GZ}" height="${GZ}" viewBox="0 0 ${GZ} ${GZ}"></svg>
+    <div class="adjBar" title="X、Y、Z＝旋轉中心位置；水平、俯仰、傾斜＝繞旋轉中心的角度；距離＝鏡頭到旋轉中心。拖曳箭頭＝搬動旋轉中心，拖曳圓環＝繞中心旋轉，滾輪／雙指＝改距離">
+      <label class="chk2" title="取消勾選：暫時回到這個視角原本的鏡頭"><input type="checkbox" class="adjOn">套用</label>
+      <span class="adjNums">` +
+    ADJ_FIELDS.map(([k, n], i) => `<label class="adjF${i < 3 ? ' ax' + 'xyz'[i] : ''}"><span>${n}</span><input type="number" data-k="${k}" step="${i < 3 || i === 6 ? 0.1 : 1}"></label>`).join('') +
+    `</span><button class="btn adjFold" title="收合／展開數字">123</button><button class="btn adjZero" title="清除定位，回到這個視角原本的鏡頭">還原</button><button class="btn adjCopy" title="複製數值（可貼進場景 JSON 的 panes[].adj）">複製</button><button class="btn adjX" title="關閉（定位仍保留）">✕</button></div>`;
+  const bar = el.querySelector('.adjBar');
+  ['pointerdown', 'wheel', 'contextmenu', 'keydown'].forEach(t => { bar.addEventListener(t, e => e.stopPropagation()); el.querySelector('.adjGz').addEventListener(t, e => { if (t !== 'wheel') e.stopPropagation(); }); });
+  // 數字輸入
+  el.querySelectorAll('.adjNums input').forEach(inp => inp.addEventListener('change', () => {
+    const v = +inp.value; if (!isFinite(v)) return;
+    const a = adjTake(p), k = inp.dataset.k;
+    if (k === 'd') a.d = Math.max(0, v);
+    else if (k[0] === 'p' && k.length === 2) a.p['xyz'.indexOf(k[1])] = v;
+    else a.r[['yaw', 'pitch', 'roll'].indexOf(k)] = k === 'pitch' ? Math.max(-90, Math.min(90, v)) : wrap180(v);
+    a.on = true; syncAdj(p); invalidate();
+  }));
+  el.querySelector('.adjOn').addEventListener('change', e => {
+    if (e.target.checked) adjTake(p).on = true; else if (state.panes[p.idx].adj) state.panes[p.idx].adj.on = false;
+    syncAdj(p); invalidate();
+  });
+  el.querySelector('.adjZero').addEventListener('click', () => { state.panes[p.idx].adj = null; p.gzPos = null; syncAdj(p); invalidate(); });
+  el.querySelector('.adjCopy').addEventListener('click', () => {
+    const a = state.panes[p.idx].adj || Object.assign({ on: true }, camPose(p.view.camera, p));
+    const r = n => Math.round(n * 1000) / 1000, txt = JSON.stringify({ adj: { on: true, p: a.p.map(r), r: a.r.map(r), d: r(a.d || 0) } });
+    const done = () => toast('已複製鏡頭座標與角度');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => prompt('複製以下文字', txt));
+    else prompt('複製以下文字', txt);
+  });
+  el.querySelector('.adjX').addEventListener('click', () => toggleAdj(p, false));
+  el.querySelector('.adjFold').addEventListener('click', () => { bar.classList.toggle('fold'); el.querySelector('.adjFold').classList.toggle('on', !bar.classList.contains('fold')); });
+  el.querySelector('.adjFold').classList.add('on');
+  bindGizmo(p, el.querySelector('.adjGz'));
+  p.el.appendChild(el); p.adjEl = el;
+  return el;
+}
+
+/** 操縱器：箭頭（移動）與圓環（旋轉） */
+function bindGizmo(p, svg) {
+  const NS = 'http://www.w3.org/2000/svg', mk = (t, at) => { const e = document.createElementNS(NS, t); for (const k in at) e.setAttribute(k, at[k]); svg.appendChild(e); return e; };
+  p.gz = { rings: [], arrows: [] };
+  for (const ax of ADJ_AX) {
+    const ring = mk('path', { class: 'gzRing', stroke: ax.c }); ring.dataset.ax = ax.k; ring.dataset.t = 'r';
+    const hitR = mk('path', { class: 'gzHit' }); hitR.dataset.ax = ax.k; hitR.dataset.t = 'r';
+    p.gz.rings.push({ ax, ring, hitR });
+  }
+  for (const ax of ADJ_AX) {
+    const neg = mk('line', { class: 'gzNeg', stroke: ax.c });
+    const line = mk('line', { class: 'gzArrow', stroke: ax.c });
+    const tip = mk('polygon', { fill: ax.c, class: 'gzTip' });
+    const txt = mk('text', { class: 'gzTxt', fill: ax.c }); txt.textContent = ax.k.toUpperCase();
+    const hit = mk('line', { class: 'gzHit' }); hit.dataset.ax = ax.k; hit.dataset.t = 'a';
+    p.gz.arrows.push({ ax, neg, line, tip, txt, hit });
+  }
+  p.gz.dot = mk('circle', { cx: GC, cy: GC, r: 7, class: 'gzDot' }); p.gz.dot.dataset.ax = 'm'; p.gz.dot.dataset.t = 'm'; p.gz.dot.addEventListener('dblclick', () => { p.gzPos = null; invalidate(); });   // 點兩下：回到旋轉中心   // 中心點：拖曳可搬移操縱器
+  // 拖曳
+  let drag = null;
+  // 拖曳中操縱器會跟著旋轉中心移動，所以位移用螢幕座標算、角度用當下的操縱器中心算
+  const loc = e => { const k = GZ / (drag && drag.w0 || svg.getBoundingClientRect().width); return { x: e.clientX * k, y: e.clientY * k }; };
+  const angOf = e => { const r = svg.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)); };
+  svg.addEventListener('pointerdown', e => {
+    const t = e.target.closest('[data-ax]'); if (!t || !p.view) return;
+    e.preventDefault(); svg.setPointerCapture(e.pointerId);
+    if (t.dataset.t === 'm') {   // 搬移操縱器本身（不改鏡頭）
+      const r = p.el.getBoundingClientRect(), g = svg.getBoundingClientRect();
+      drag = { type: 'm', el: t, ox: e.clientX - (g.left + g.width / 2), oy: e.clientY - (g.top + g.height / 2), r };
+      t.classList.add('act'); svg.classList.add('dragging'); return;
+    }
+    adjTake(p).on = true;
+    const ax = ADJ_AX.find(a => a.k === t.dataset.ax), w0 = svg.getBoundingClientRect().width;
+    drag = { ax, type: t.dataset.t, w0 }; drag.last = loc(e); drag.ang = angOf(e);
+    svg.classList.add('dragging'); t.classList.add('act'); drag.el = t;
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (drag.type === 'm') {
+      const r = drag.r, x = Math.max(0.05, Math.min(0.95, (e.clientX - drag.ox - r.left) / r.width)), y = Math.max(0.08, Math.min(0.95, (e.clientY - drag.oy - r.top) / r.height));
+      p.gzPos = { x, y }; svg.style.left = x * 100 + '%'; svg.style.top = y * 100 + '%'; return;
+    }
+    const a = state.panes[p.idx].adj, q = loc(e), axis = new THREE.Vector3().fromArray(drag.ax.v);
+    const quat = poseQuat(a.r), cv = axis.clone().applyQuaternion(quat.clone().invert());   // 軸在鏡頭座標中的方向
+    if (drag.type === 'a') {
+      const s2 = Math.hypot(cv.x, cv.y);
+      let d;
+      if (s2 > 0.15) d = ((q.x - drag.last.x) * cv.x + (q.y - drag.last.y) * -cv.y) / s2;   // 沿箭頭在螢幕上的方向
+      else d = -(q.y - drag.last.y) * Math.sign(cv.z || 1);                                   // 箭頭幾乎正對鏡頭：上下拖曳
+      a.p = new THREE.Vector3().fromArray(a.p).addScaledVector(axis, -d * adjScale(p) * drag.w0 / GZ).toArray();
+    } else {
+      const ang = angOf(e);
+      let dA = ang - drag.ang; if (dA > Math.PI) dA -= 2 * Math.PI; if (dA < -Math.PI) dA += 2 * Math.PI;
+      drag.ang = ang;
+      let phi = Math.abs(cv.z) > 0.25 ? -dA * Math.sign(cv.z) : (q.x - drag.last.x) * 0.02;   // 圓環側面朝鏡頭時改用左右拖曳
+      // 讓畫面跟著指標轉：鏡頭反向繞軸旋轉
+      adjSpin(p, a, new THREE.Quaternion().setFromAxisAngle(axis, -phi));   // 繞旋轉中心轉（與平常拖曳的中心相同）
+    }
+    drag.last = q; syncAdj(p); invalidate();
+  });
+  const end = () => { if (!drag) return; drag.el.classList.remove('act'); drag = null; svg.classList.remove('dragging'); };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+}
+
+/** 依目前鏡頭畫操縱器、填數字 */
+function drawAdj(p) {
+  if (!p.adjEl || !p.view || !p.gz) return;
+  const sv = p.adjEl.querySelector('.adjGz'), sz = Math.round(Math.max(120, Math.min(GZ, 0.5 * Math.min(p.view.w, p.view.h))));
+  if (+sv.getAttribute('width') !== sz) { sv.setAttribute('width', sz); sv.setAttribute('height', sz); }   // 小視窗縮小操縱器
+  const a = state.panes[p.idx].adj, on = adjOn(a);
+  const pose = on ? { p: a.p, r: a.r, d: a.d || 0 } : camPose(p.view.camera, p);
+  if (!p.gzPos) {   // 沒有手動搬過：操縱器畫在旋轉中心（投影到畫面上的位置）；距離為 0（原地轉頭）時放在畫面中央
+    let x = 0.5, y = 0.5;
+    if (pose.d > 0.01) { const sp = p.view.toScreen(adjCenterW(p, pose)); if (sp.z < 1 && isFinite(sp.x)) { x = sp.x / p.view.w; y = sp.y / p.view.h; } }
+    x = Math.max(0.08, Math.min(0.92, x)); y = Math.max(0.12, Math.min(0.9, y));
+    sv.style.left = x * 100 + '%'; sv.style.top = y * 100 + '%';
+  }
+  const qi = poseQuat(pose.r).invert();
+  const proj = v => { const c = new THREE.Vector3().fromArray(v).applyQuaternion(qi); return c; };
+  // 圓環：先畫背向鏡頭的，正對的在上
+  for (const g of p.gz.rings) {
+    const n = new THREE.Vector3().fromArray(g.ax.v), u = new THREE.Vector3(n.y, n.z, n.x), w = n.clone().cross(u);
+    let d = '';
+    for (let i = 0; i <= 48; i++) {
+      const t = i / 48 * Math.PI * 2, v = u.clone().multiplyScalar(Math.cos(t)).addScaledVector(w, Math.sin(t)).applyQuaternion(qi);
+      d += (i ? 'L' : 'M') + (GC + v.x * GR).toFixed(1) + ' ' + (GC - v.y * GR).toFixed(1);
+    }
+    g.ring.setAttribute('d', d); g.hitR.setAttribute('d', d);
+    g.ring.style.opacity = 0.35 + 0.55 * Math.min(1, Math.abs(proj(g.ax.v).z) + 0.2);
+  }
+  const order = p.gz.arrows.map(g => ({ g, z: proj(g.ax.v).z })).sort((x, y) => x.z - y.z);
+  for (const { g } of order) {
+    const c = proj(g.ax.v), ex = GC + c.x * GL, ey = GC - c.y * GL, len = Math.hypot(c.x, c.y);
+    g.line.setAttribute('x1', GC); g.line.setAttribute('y1', GC); g.line.setAttribute('x2', ex); g.line.setAttribute('y2', ey);
+    g.neg.setAttribute('x1', GC); g.neg.setAttribute('y1', GC); g.neg.setAttribute('x2', GC - c.x * GL * 0.55); g.neg.setAttribute('y2', GC + c.y * GL * 0.55);
+    g.hit.setAttribute('x1', GC + c.x * 8); g.hit.setAttribute('y1', GC - c.y * 8); g.hit.setAttribute('x2', ex + c.x * 8); g.hit.setAttribute('y2', ey - c.y * 8);
+    const ux = len > 1e-3 ? c.x / len : 0, uy = len > 1e-3 ? -c.y / len : -1, s = 9;
+    g.tip.setAttribute('points', `${ex + ux * s},${ey + uy * s} ${ex - uy * s * 0.5},${ey + ux * s * 0.5} ${ex + uy * s * 0.5},${ey - ux * s * 0.5}`);
+    g.txt.setAttribute('x', ex + ux * 17 - 4); g.txt.setAttribute('y', ey + uy * 17 + 4);
+    [g.neg, g.line, g.tip, g.txt, g.hit].forEach(e => e.parentNode.appendChild(e));   // 依前後重新排序
+  }
+  p.gz.dot.parentNode.appendChild(p.gz.dot);
+  // 數字
+  const vals = { px: pose.p[0], py: pose.p[1], pz: pose.p[2], yaw: pose.r[0], pitch: pose.r[1], roll: pose.r[2], d: pose.d };
+  p.adjEl.querySelectorAll('.adjNums input').forEach(inp => {
+    if (document.activeElement === inp) return;
+    const f = ADJ_FIELDS.find(x => x[0] === inp.dataset.k); const t = (+vals[inp.dataset.k]).toFixed(f[2]); inp.value = /^-0\.?0*$/.test(t) ? t.slice(1) : t;
+  });
+}
+/** 面板開關狀態、標題列按鈕狀態 */
+function syncAdj(p) {
+  const a = state.panes[p.idx].adj;
+  if (p.adjBtn) { p.adjBtn.classList.toggle('on', !!(p.adjEl && p.adjEl.classList.contains('show'))); p.adjBtn.classList.toggle('active', adjOn(a)); }
+  if (!p.adjEl) return;
+  const hd = p.el.querySelector('.head'); p.adjEl.querySelector('.adjBar').style.top = (hd.offsetTop + hd.offsetHeight + 4) + 'px';
+  p.adjEl.querySelector('.adjOn').checked = adjOn(a);
+  p.adjEl.classList.toggle('fixed', adjOn(a));
+  drawAdj(p);
+}
+function toggleAdj(p, show) {
+  const el = adjPanel(p);
+  el.classList.toggle('show', show ?? !el.classList.contains('show'));
+  syncAdj(p); invalidate();
+}
+/** 每個視窗標題列的快速按鈕（✥）：點一下開／關面板 */
+function bindAdj() {
+  for (const p of panes) {
+    const b = document.createElement('button'); b.className = 'btn adjb'; b.textContent = '✥';
+    b.title = '鏡頭定位：拖曳操縱器或輸入座標、角度'; b.setAttribute('aria-label', '鏡頭定位');
+    p.el.querySelector('.gearb').before(b); p.adjBtn = b;
+    b.addEventListener('click', () => toggleAdj(p));
+    syncAdj(p);
+  }
+}
+function syncAllAdj() { for (const p of panes) syncAdj(p); }
+/** 場景檔中的 adj：只接受新格式 { on, p:[3], r:[3] } */
+function adjFromScene(a) {
+  if (!a || !Array.isArray(a.p) || !Array.isArray(a.r) || a.p.length !== 3 || a.r.length !== 3) return null;
+  const ok = [...a.p, ...a.r].every(v => typeof v === 'number' && isFinite(v));
+  const d = typeof a.d === 'number' && isFinite(a.d) ? Math.max(0, a.d) : 0;   // 沒有 d（較早的格式）＝鏡頭就在 p 的位置
+  return ok ? { on: a.on !== false, p: a.p.slice(), r: a.r.slice(), d } : null;
+}
+
+/* =====================================================================
  * 【介面】視窗版面、繪製迴圈、觸控操作、左側設定欄、時間軸、數值面板、竿影紀錄
  * ===================================================================== */
 const $ = id => document.getElementById(id);
@@ -2844,7 +3138,7 @@ function createPanes() {
                 vsel: el.querySelector('.vsel'), lsel: el.querySelector('.lsel'), maxb: el.querySelector('.maxb'), view: null, rect: null };
     for (const [k, n] of VIEW_TYPES) { const o = document.createElement('option'); o.value = k; o.textContent = n; p.vsel.appendChild(o); }
     fillLocSelect(p.lsel, true);
-    p.vsel.addEventListener('change', () => { state.panes[i].view = p.vsel.value; state.panes[i].cam = null; rebuildPane(p); syncPaneHeads(); invalidate(); });
+    p.vsel.addEventListener('change', () => { state.panes[i].view = p.vsel.value; state.panes[i].cam = null; state.panes[i].adj = null; p.gzPos = null; rebuildPane(p); syncAdj(p); syncPaneHeads(); invalidate(); });
     p.lsel.addEventListener('change', () => {
       const v = p.lsel.value;
       if (v === 'main') state.panes[i].loc = null;
@@ -2853,7 +3147,7 @@ function createPanes() {
       emit();
     });
     p.maxb.addEventListener('click', () => { state.maxed = state.maxed === i ? -1 : i; layoutPanes(); });
-    el.querySelector('.resetb').addEventListener('click', () => { if (p.view) p.view.reset(); });
+    el.querySelector('.resetb').addEventListener('click', () => { state.panes[i].adj = null; p.gzPos = null; if (p.view) p.view.reset(); syncAdj(p); });   // 重設：鏡頭定位、操縱器位置一起歸位
     el.querySelector('.gearb').addEventListener('click', () => openSettings(state.panes[i].view));
     el.addEventListener('contextmenu', e => e.preventDefault());   // 右鍵用來平移
     bindPanePointer(p);
@@ -2952,11 +3246,11 @@ function bindPanePointer(p) {
     if (!pts.has(e.pointerId) || !p.view) return;
     const q = local(e); pts.set(e.pointerId, q);
     if (mode === 'drag') p.view.drag(q.x, q.y);
-    else if (mode === 'rotate' && pts.size === 1) { p.view.rotate(q.x - last.x, q.y - last.y); last = q; }
+    else if (mode === 'rotate' && pts.size === 1) { if (!adjRotate(p, q.x - last.x, q.y - last.y)) p.view.rotate(q.x - last.x, q.y - last.y); last = q; }
     else if (mode === 'pan' && pts.size === 1) { p.view.panBy(q.x - last.x, q.y - last.y); last = q; }
     else if (mode === 'pinch' && pts.size === 2) {
       const t = two();
-      if (pinch > 0 && t.d > 0) p.view.zoom(pinch / t.d);
+      if (pinch > 0 && t.d > 0 && !adjZoom(p, pinch / t.d)) p.view.zoom(pinch / t.d);
       p.view.panBy(t.m.x - mid.x, t.m.y - mid.y);
       pinch = t.d; mid = t.m;
     }
@@ -2968,7 +3262,7 @@ function bindPanePointer(p) {
     else if (pts.size === 1) { mode = 'rotate'; last = [...pts.values()][0]; }
   };
   p.el.addEventListener('pointerup', end); p.el.addEventListener('pointercancel', end);
-  p.el.addEventListener('wheel', e => { if (!p.view) return; e.preventDefault(); p.view.zoom(e.deltaY > 0 ? 1.1 : 1 / 1.1); p.view.saveCam(); }, { passive: false });
+  p.el.addEventListener('wheel', e => { if (!p.view) return; e.preventDefault(); if (adjZoom(p, e.deltaY > 0 ? 1.1 : 1 / 1.1)) return; p.view.zoom(e.deltaY > 0 ? 1.1 : 1 / 1.1); p.view.saveCam(); }, { passive: false });
 }
 
 /* ---------- 繪製迴圈 ---------- */
@@ -3677,7 +3971,7 @@ function applyScene(sc) {
   if (s.loc && typeof s.loc.lat === 'number') state.loc = { ...s.loc, name: String(s.loc.name || '').replace(/台/g, '臺') };
   if (s.layout) state.layout = String(s.layout);
   state.maxed = typeof s.maxed === 'number' ? s.maxed : -1;
-  if (Array.isArray(s.panes)) s.panes.slice(0, 4).forEach((p, i) => { if (VIEW_CLASSES[p.view]) state.panes[i] = { view: p.view, loc: p.loc || null, cam: p.cam || null }; });
+  if (Array.isArray(s.panes)) s.panes.slice(0, 4).forEach((p, i) => { if (VIEW_CLASSES[p.view]) state.panes[i] = { view: p.view, loc: p.loc || null, cam: p.cam || null, adj: adjFromScene(p.adj) }; });
   if (s.opts) Object.assign(state.opts, s.opts);
   state.traces = Array.isArray(s.traces) ? s.traces : [];
   if (s.info) state.info.show = !!s.info.show;
@@ -3694,7 +3988,7 @@ function applyScene(sc) {
   state.theme = THEMES[s.theme] ? s.theme : state.theme; document.body.dataset.theme = state.theme; $('themeSel').value = state.theme;
   for (const p of panes) if (p.view) { p.view.dispose(); p.view = null; p.toolsEl.innerHTML = ''; }
   for (const k in texCache) delete texCache[k];
-  layoutPanes(); syncPaneHeads(); syncInfoVisible(); drawInk(); applySettings('allCounties');
+  layoutPanes(); syncPaneHeads(); syncInfoVisible(); drawInk(); applySettings('allCounties'); syncAllAdj();
 }
 function isScene(o) { return o && typeof o === 'object' && o.format === 'astro-sim-scene' && o.state; }
 function addScene(scene, source) {
@@ -3818,6 +4112,16 @@ const HELP_HTML = `
   <li><b>城市經緯線</b>：設定欄城市用紅色、視窗另選的城市用青色，畫出所在緯度圈與經線，方便比較兩地晝長與時差。</li>
   <li><b>直射斜射光柱</b>（設定→地球自轉）：5 道等寬平行光，中間一道永遠對準直射點；地面上畫出每道光的照射範圍，標示面積是直射的幾倍（＝1÷sin 太陽高度角）。按視窗下方「看受光面積」從斜上方觀看，橢圓大小最清楚。</li>
 </ul>
+<h3>鏡頭定位（各視窗標題列的 ✥）</h3>
+<p>點 ✥ 後，操縱器疊在視窗上。鏡頭架在一個旋轉中心上，三組數值互不影響：<b>X、Y、Z</b>＝旋轉中心的位置（0, 0, 0＝平常拖曳轉動視角的中心）；<b>水平、俯仰、傾斜</b>＝鏡頭繞旋轉中心的角度，調角度時 X、Y、Z 不會變；<b>距離</b>＝鏡頭到旋轉中心的距離（地球人視角為 0，原地轉頭）。</p>
+<ul>
+  <li>拖曳紅 X、綠 Y、藍 Z 箭頭＝搬動旋轉中心（畫面跟著手走）；拖曳同色圓環＝繞旋轉中心轉。</li>
+  <li>上方細列可直接輸入精確數值；按「123」可收合數字列。</li>
+  <li>拖曳或輸入後鏡頭就固定，此時在視窗內拖曳＝繞旋轉中心轉，滾輪或雙指＝改距離。</li>
+  <li>操縱器預設畫在旋轉中心上；拖曳中心白點可搬到不擋畫面的位置，點兩下白點回到旋轉中心。</li>
+  <li>取消「套用」可暫時回到原本鏡頭；「還原」清除定位；按視窗的「重設」或切換視角也會清除。✕ 關閉後定位仍保留，✥ 會顯示橘色外框。</li>
+  <li>定位會存進快照與場景；「複製」可取得數值貼進場景 JSON。</li>
+</ul>
 <h3>圖釘</h3>
 <p>在公轉、地球自轉視角（以及開啟「地面下方的地球」時的地面視角）按「圖釘」進入圖釘模式：點地球插一根圖釘，圖釘會跟著地球自轉、公轉一起轉動。點圖釘可選取，再改顏色（5 色）、大小（小／中／大）或加上文字；「刪除」移除選取的圖釘，「全部移除」需按兩次確認，「完成」離開圖釘模式。所有視角共用同一組圖釘，也會存進快照與場景。</p>
 <h3>方位連動</h3>
@@ -3855,7 +4159,7 @@ async function start() {
   renderer.autoClear = true;
   createPanes();
   Astro.setTilt(settings.tilt);   // 偏好裡若存了假想傾角，建立 3D 物件前先套用
-  bindTopbar(); bindTimebar(); bindInfo(); bindInk(); bindLibrary(); bindKeys(); bindPins(); bindSettings();
+  bindTopbar(); bindTimebar(); bindInfo(); bindInk(); bindLibrary(); bindKeys(); bindPins(); bindSettings(); bindAdj();
   onChange(syncTopbar); onChange(syncTimebar); onChange(syncInfo); onChange(syncPaneHeads);
   new ResizeObserver(() => resizeStage()).observe($('stage'));
   resizeStage();
