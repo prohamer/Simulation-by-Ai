@@ -173,12 +173,26 @@
       if (!p1 || !p2) continue;
 
       const isGround = w.from.kind === 'ground' || w.to.kind === 'ground';
+      const isSelected = state.selectedWireId === w.id;
       const wireColor = isGround ? theme.groundWire : theme.connectWire;
       const geom = getWireGeometry(p1, p2);
 
       ctx.save();
+      // Subtle glow halo when wire is selected
+      if (isSelected) {
+        ctx.strokeStyle = wireColor;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.quadraticCurveTo(geom.cx, geom.cy, p2.x, p2.y);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
       ctx.strokeStyle = wireColor;
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = isSelected ? 4 : 3.2;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(p1.x, p1.y);
@@ -196,23 +210,25 @@
         ctx.stroke();
       }
 
-      // Clickable delete badge (✕) at wire midpoint
-      ctx.beginPath();
-      ctx.arc(geom.midX, geom.midY, 9.5, 0, Math.PI * 2);
-      ctx.fillStyle = theme.labelBg;
-      ctx.fill();
-      ctx.strokeStyle = wireColor;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+      // Clickable delete badge (✕) ONLY appears after clicking/selecting the wire!
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(geom.midX, geom.midY, 10.5, 0, Math.PI * 2);
+        ctx.fillStyle = theme.labelBg;
+        ctx.fill();
+        ctx.strokeStyle = wireColor;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
 
-      ctx.strokeStyle = wireColor;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(geom.midX - 3.2, geom.midY - 3.2);
-      ctx.lineTo(geom.midX + 3.2, geom.midY + 3.2);
-      ctx.moveTo(geom.midX + 3.2, geom.midY - 3.2);
-      ctx.lineTo(geom.midX - 3.2, geom.midY + 3.2);
-      ctx.stroke();
+        ctx.strokeStyle = wireColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(geom.midX - 3.6, geom.midY - 3.6);
+        ctx.lineTo(geom.midX + 3.6, geom.midY + 3.6);
+        ctx.moveTo(geom.midX + 3.6, geom.midY - 3.6);
+        ctx.lineTo(geom.midX - 3.6, geom.midY + 3.6);
+        ctx.stroke();
+      }
 
       // Active electron flow arrow along wire
       if (state.showFlowArrows && w.flowDir) {

@@ -87,17 +87,32 @@
 
   function hitWireDeleteBadge(px, py) {
     const state = ElectroLab.state;
+    if (!state.selectedWireId) return -1;
+    const idx = state.wires.findIndex((w) => w.id === state.selectedWireId);
+    if (idx < 0) return -1;
+    const w = state.wires[idx];
+    const p1 = ElectroLab.physics.getWireEndpointPos(w.from, state);
+    const p2 = ElectroLab.physics.getWireEndpointPos(w.to, state);
+    if (!p1 || !p2) return -1;
+    const geom = ElectroLab.renderer.getWireGeometry(p1, p2);
+    return Math.hypot(px - geom.midX, py - geom.midY) <= 15 ? idx : -1;
+  }
+
+  function hitWireBody(px, py) {
+    const state = ElectroLab.state;
     for (let i = state.wires.length - 1; i >= 0; i--) {
       const w = state.wires[i];
       const p1 = ElectroLab.physics.getWireEndpointPos(w.from, state);
       const p2 = ElectroLab.physics.getWireEndpointPos(w.to, state);
       if (!p1 || !p2) continue;
-      const geom = ElectroLab.renderer.getWireGeometry(p1, p2);
-      if (Math.hypot(px - geom.midX, py - geom.midY) <= 14) {
-        return i;
+      for (let s = 1; s <= 15; s++) {
+        const pt = ElectroLab.physics.evalWireBezier(p1, p2, s / 16);
+        if (Math.hypot(px - pt.x, py - pt.y) <= 12) {
+          return w;
+        }
       }
     }
-    return -1;
+    return null;
   }
 
   function hitRod(px, py) {
@@ -306,11 +321,17 @@
       const wireIdx = hitWireDeleteBadge(pos.x, pos.y);
       if (wireIdx >= 0) {
         state.wires.splice(wireIdx, 1);
+        state.selectedWireId = null;
         syncAllUI();
+        if (ElectroLab.tasks) {
+          ElectroLab.tasks.evaluateOnRelease();
+          setTimeout(() => ElectroLab.tasks.evaluateOnRelease(), 260);
+        }
         return;
       }
 
       if (hitGroundTerminal(pos.x, pos.y)) {
+        state.selectedWireId = null;
         canvas.setPointerCapture(evt.pointerId);
         const gPos = ElectroLab.physics.getGroundTerminalPos();
         state.draftWire = {
@@ -325,6 +346,7 @@
       if (state.wireToolActive) {
         const target = hitWireTarget(pos.x, pos.y);
         if (target) {
+          state.selectedWireId = null;
           canvas.setPointerCapture(evt.pointerId);
           state.selectedId = target.id;
           if (target.type === 'rod') state.activeRodId = target.id;
@@ -335,12 +357,22 @@
           };
           canvas.style.cursor = 'crosshair';
           syncAllUI();
+          return;
         }
+        // In wire mode, clicking an existing wire selects it so its ✕ appears
+        const clickedWire = hitWireBody(pos.x, pos.y);
+        state.selectedWireId = clickedWire ? clickedWire.id : null;
         return;
       }
 
       const hit = hitTest(pos.x, pos.y);
-      if (!hit) return;
+      if (!hit) {
+        const clickedWire = hitWireBody(pos.x, pos.y);
+        state.selectedWireId = clickedWire ? clickedWire.id : null;
+        return;
+      }
+
+      state.selectedWireId = null;
 
       canvas.setPointerCapture(evt.pointerId);
       if (hit.kind === 'cloth') {
@@ -435,7 +467,7 @@
         return;
       }
 
-      if (hitWireDeleteBadge(pos.x, pos.y) >= 0) {
+      if (hitWireDeleteBadge(pos.x, pos.y) >= 0 || (!hitTest(pos.x, pos.y) && hitWireBody(pos.x, pos.y))) {
         canvas.style.cursor = 'pointer';
       } else if (state.wireToolActive || state.hoverGroundTerm) {
         canvas.style.cursor = 'crosshair';
@@ -1050,6 +1082,7 @@
 
     els.btnClearWires.addEventListener('click', () => {
       ElectroLab.state.wires = [];
+      ElectroLab.state.selectedWireId = null;
       syncAllUI();
     });
 
@@ -1311,6 +1344,7 @@
   function isHostInteractiveHit(px, py) {
     if (ElectroLab.state.wireToolActive) return true;
     if (hitWireDeleteBadge(px, py) >= 0) return true;
+    if (hitWireBody(px, py)) return true;
     if (hitGroundTerminal(px, py)) return true;
     return !!hitTest(px, py);
   }

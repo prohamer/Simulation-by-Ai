@@ -230,6 +230,7 @@
     wires: [],
     draftWire: null,
     selectedId: null,
+    selectedWireId: null,
     flowParticles: [],
     sparks: [],
     contactIndicators: [],

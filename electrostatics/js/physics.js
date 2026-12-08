@@ -681,7 +681,27 @@
     return pot;
   }
 
-  function spawnFlowParticle(x, y, tx, ty) {
+  function getWireCurve(p1, p2) {
+    const mx = (p1.x + p2.x) * 0.5;
+    const my = (p1.y + p2.y) * 0.5;
+    const sag = Math.min(72, Math.max(22, Math.hypot(p2.x - p1.x, p2.y - p1.y) * 0.22));
+    const cx = mx;
+    const cy = my + sag;
+    const midX = 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x;
+    const midY = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
+    return { cx, cy, midX, midY };
+  }
+
+  function evalWireBezier(p1, p2, t) {
+    const g = getWireCurve(p1, p2);
+    const u = 1 - t;
+    return {
+      x: u * u * p1.x + 2 * u * t * g.cx + t * t * p2.x,
+      y: u * u * p1.y + 2 * u * t * g.cy + t * t * p2.y
+    };
+  }
+
+  function spawnFlowParticle(x, y, tx, ty, wireId, reverse) {
     ElectroLab.state.flowParticles.push({
       x: x,
       y: y,
@@ -689,8 +709,10 @@
       sy: y,
       tx: tx,
       ty: ty,
+      wireId: wireId || null,
+      reverse: !!reverse,
       progress: 0,
-      speed: 2.8
+      speed: 2.5
     });
   }
 
@@ -903,11 +925,11 @@
       if (eIntoCond) {
         if (gNode.electrons.length < 24) {
           addElectronToEntity(gNode, pCond.x, pCond.y);
-          spawnFlowParticle(pGnd.x, pGnd.y, pCond.x, pCond.y);
+          spawnFlowParticle(pGnd.x, pGnd.y, pCond.x, pCond.y, gw.id, gw.from.kind !== 'ground');
         }
       } else {
         if (removeElectronFromEntity(gNode, pCond.x, pCond.y)) {
-          spawnFlowParticle(pCond.x, pCond.y, pGnd.x, pGnd.y);
+          spawnFlowParticle(pCond.x, pCond.y, pGnd.x, pGnd.y, gw.id, gw.from.kind === 'ground');
         }
       }
     }
@@ -958,7 +980,7 @@
             if (targetP) {
               rod.electrons.push({ lx: targetP.lx, ly: targetP.ly, vx: 0, vy: 0, slotIdx: -1 });
               rod.charge = rod.protons.length - rod.electrons.length;
-              spawnFlowParticle(pGnd.x, pGnd.y, pRod.x, pRod.y);
+              spawnFlowParticle(pGnd.x, pGnd.y, pRod.x, pRod.y, gw.id, gw.from.kind !== 'ground');
             }
           } else {
             // Remove 1 excess local electron near contact point
@@ -974,7 +996,7 @@
             if (bestIdx >= 0) {
               rod.electrons.splice(bestIdx, 1);
               rod.charge = rod.protons.length - rod.electrons.length;
-              spawnFlowParticle(pRod.x, pRod.y, pGnd.x, pGnd.y);
+              spawnFlowParticle(pRod.x, pRod.y, pGnd.x, pGnd.y, gw.id, gw.from.kind === 'ground');
             }
           }
         }
@@ -1031,7 +1053,11 @@
           if (eFromBtoA) {
             if (removeElectronFromEntity(b, midX, midY)) {
               addElectronToEntity(a, midX, midY);
-              spawnFlowParticle(pB.x, pB.y, pA.x, pA.y);
+              if (wire) {
+                spawnFlowParticle(pB.x, pB.y, pA.x, pA.y, wire.id, wire.from.id !== b.id);
+              } else {
+                spawnFlowParticle(pB.x, pB.y, pA.x, pA.y);
+              }
               if (touching) {
                 state.contactIndicators.push({ x1: pB.x, y1: pB.y, x2: pA.x, y2: pA.y, alpha: 1 });
               }
@@ -1039,7 +1065,11 @@
           } else {
             if (removeElectronFromEntity(a, midX, midY)) {
               addElectronToEntity(b, midX, midY);
-              spawnFlowParticle(pA.x, pA.y, pB.x, pB.y);
+              if (wire) {
+                spawnFlowParticle(pA.x, pA.y, pB.x, pB.y, wire.id, wire.from.id !== a.id);
+              } else {
+                spawnFlowParticle(pA.x, pA.y, pB.x, pB.y);
+              }
               if (touching) {
                 state.contactIndicators.push({ x1: pA.x, y1: pA.y, x2: pB.x, y2: pB.y, alpha: 1 });
               }
@@ -1542,6 +1572,22 @@
       p.progress += p.speed * safeDt;
       if (p.progress >= 1) {
         state.flowParticles.splice(i, 1);
+      } else if (p.wireId) {
+        const w = state.wires.find((item) => item.id === p.wireId);
+        if (!w) {
+          state.flowParticles.splice(i, 1);
+          continue;
+        }
+        const p1 = getWireEndpointPos(w.from, state);
+        const p2 = getWireEndpointPos(w.to, state);
+        if (!p1 || !p2) {
+          state.flowParticles.splice(i, 1);
+          continue;
+        }
+        const t = p.reverse ? 1 - p.progress : p.progress;
+        const pos = evalWireBezier(p1, p2, t);
+        p.x = pos.x;
+        p.y = pos.y;
       } else {
         p.x = p.sx + (p.tx - p.sx) * p.progress;
         p.y = p.sy + (p.ty - p.sy) * p.progress;
@@ -1622,6 +1668,7 @@
     state.rods = [];
     state.conductors = [];
     state.wires = [];
+    state.selectedWireId = null;
     state.flowParticles = [];
     state.sparks = [];
     state.contactIndicators = [];
@@ -1732,6 +1779,8 @@
     getRodTip: getRodTip,
     getConductorFocusPoint: getConductorFocusPoint,
     getWireEndpointPos: getWireEndpointPos,
+    getWireCurve: getWireCurve,
+    evalWireBezier: evalWireBezier,
     getGroundWiresForEntity: getGroundWiresForEntity,
     isConductorGrounded: isConductorGrounded,
     getConnectingWire: getConnectingWire,
