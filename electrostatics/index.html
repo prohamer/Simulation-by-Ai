@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>靜電現象互動實驗室 — 摩擦起電・靜電感應・感應起電・接觸起電・法拉第籠</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">⚡</div>
+        <div class="brand-text">
+          <h1>靜電現象互動實驗室</h1>
+          <span class="brand-sub">摩擦起電・靜電感應・感應起電・接觸起電</span>
+        </div>
+      </div>
+
+      <!-- Scenario Presets -->
+      <nav class="scenario-tabs" role="tablist" aria-label="實驗場景">
+        <button class="tab-btn active" data-scenario="friction" role="tab" aria-selected="true">
+          1. 摩擦起電
+        </button>
+        <button class="tab-btn" data-scenario="induction" role="tab" aria-selected="false">
+          2. 靜電感應
+        </button>
+        <button class="tab-btn" data-scenario="grounding" role="tab" aria-selected="false">
+          3. 感應起電（接地法）
+        </button>
+        <button class="tab-btn" data-scenario="two-spheres" role="tab" aria-selected="false">
+          4. 感應起電（雙球法）
+        </button>
+        <button class="tab-btn" data-scenario="contact" role="tab" aria-selected="false">
+          5. 接觸起電
+        </button>
+        <button class="tab-btn" data-scenario="sandbox" role="tab" aria-selected="false">
+          6. 自由實驗檯
+        </button>
+      </nav>
+
+      <!-- Global Quick Actions -->
+      <div class="topbar-actions">
+        <button id="btn-view-mode" class="pill-btn" title="切換微觀粒子／巨觀淨電荷視圖">
+          <span class="btn-dot"></span>
+          <span id="view-mode-label">微觀電子視圖</span>
+        </button>
+        <button id="btn-theme" class="icon-btn" title="切換深色／淺色模式" aria-label="切換深淺主題">
+          <span id="theme-icon">🌙</span>
+        </button>
+        <button id="btn-reset" class="icon-btn" title="重置目前場景" aria-label="重置場景">
+          ↺
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Canvas Stage -->
+      <section class="stage-area">
+        <div class="canvas-wrapper" id="canvas-wrapper">
+          <canvas id="sim-canvas"></canvas>
+
+          <!-- Floating Top-Left Visual Toggles -->
+          <div class="canvas-overlay-top">
+            <label class="chip-toggle">
+              <input type="checkbox" id="chk-flow-arrows" checked />
+              <span>電子流向箭頭</span>
+            </label>
+            <label class="chip-toggle">
+              <input type="checkbox" id="chk-field-hints" checked />
+              <span>感應區提示</span>
+            </label>
+            <label class="chip-toggle" id="wrap-allow-contact">
+              <input type="checkbox" id="chk-allow-contact" />
+              <span>允許接觸傳導</span>
+            </label>
+          </div>
+
+          <!-- Floating Quick Action Bar (Context Sensitive) -->
+          <div class="canvas-quick-actions" id="quick-actions">
+            <button id="btn-wire-tool" class="action-pill" title="開啟後可從物體（含帶電棒）任意位置拉導線接地，或連接兩個物體">
+              🔌 拉導線／接地
+            </button>
+            <button id="btn-clear-wires" class="action-pill hidden" title="移除畫布上所有導線">
+              ✂ 清除導線 (<span id="wire-count">0</span>)
+            </button>
+            <button id="btn-quick-separate" class="action-pill hidden" title="分開或靠攏兩顆金屬球">
+              ⇄ 分開兩球
+            </button>
+            <button id="btn-quick-recharge" class="action-pill hidden" title="以對應布料重新摩擦帶電棒">
+              ✨ 重新摩擦起電
+            </button>
+          </div>
+
+          <!-- Transparent Prediction Lock (Canvas remains 100% clear & visible!) -->
+          <div class="prediction-lock hidden" id="prediction-lock" aria-live="polite">
+            <div class="prediction-lock-pill">
+              🔒 先觀察畫面，在右側任務卡選好你的預測
+            </div>
+          </div>
+
+          <!-- Faraday Cage Target Selection Banner -->
+          <div class="cage-place-banner hidden" id="cage-place-banner">
+            <span>🛡️ 請點擊畫布上的「金屬球」或「金箔驗電器」以罩上法拉第籠</span>
+            <button id="btn-cancel-cage-mode" class="mini-btn">取消</button>
+          </div>
+
+          <!-- Dynamic Phenomenon Narrator -->
+          <div class="narrator-bar" id="narrator-bar" role="status" aria-live="polite">
+            <span class="narrator-badge" id="narrator-badge">現象觀察</span>
+            <p class="narrator-text" id="narrator-text">
+              拖曳絲絹在玻璃棒上來回摩擦，觀察電子轉移與正負電荷分離。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Control & Info Sidebar -->
+      <aside class="sidebar">
+        <!-- 0. Friction Pair Selector (Visible in Friction Scenario) -->
+        <section class="panel" id="friction-panel">
+          <div class="panel-header">
+            <h2>摩擦材質組合</h2>
+            <span class="panel-hint">來回拖曳摩擦起電</span>
+          </div>
+          <div class="segmented-control two-col" id="friction-pair-group">
+            <button class="seg-btn active" data-pair="silk-glass">絲絹 + 玻璃棒</button>
+            <button class="seg-btn" data-pair="fur-plastic">毛皮 + 塑膠棒</button>
+          </div>
+          <p class="panel-note" id="friction-note">
+            絲絹對電子的束縛力較強，摩擦時電子由<strong>玻璃棒 → 絲絹</strong>轉移。
+          </p>
+        </section>
+
+        <!-- 1. Charged Rod Control -->
+        <section class="panel" id="rod-panel">
+          <div class="panel-header">
+            <h2 id="rod-panel-title">帶電棒設定</h2>
+            <span class="badge-charge neutral" id="rod-charge-badge">+8</span>
+          </div>
+
+          <div id="rod-empty-state" class="empty-rod-box hidden">
+            <span>目前畫布沒有棒子元件</span>
+            <button id="btn-empty-add-rod" class="mini-btn primary">＋ 新增帶電棒</button>
+          </div>
+
+          <div id="rod-controls-body">
+            <!-- Material Mode: Insulator vs Metal Conductor -->
+            <div class="sub-label">棒體材質</div>
+            <div class="segmented-control two-col" id="rod-material-group">
+              <button class="seg-btn active" data-material="insulator">絕緣棒（玻璃／塑膠）</button>
+              <button class="seg-btn" data-material="metal">金屬棒（導體）</button>
+            </div>
+
+            <!-- Polarity Switch (preserves |Q|) -->
+            <div class="sub-label">帶電電性（切換時保留既有電量）</div>
+            <div class="segmented-control" id="rod-polarity-group">
+              <button class="seg-btn active" data-polarity="1">正電 (+)</button>
+              <button class="seg-btn" data-polarity="-1">負電 (−)</button>
+              <button class="seg-btn" data-polarity="0">不帶電</button>
+            </div>
+
+            <div class="slider-row">
+              <label for="rod-strength">目標電量</label>
+              <input type="range" id="rod-strength" min="4" max="12" step="2" value="8" />
+              <span id="rod-strength-val">8</span>
+            </div>
+
+            <div class="rod-footer-row">
+              <span class="rod-mat-tag" id="rod-mat-tag">玻璃棒（配絲絹）</span>
+              <button id="btn-panel-recharge" class="mini-btn primary">✨ 重新摩擦</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Component Library (Addable Elements) -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>實驗元件庫</h2>
+            <span class="panel-hint">可自由新增與移除</span>
+          </div>
+          <div class="add-grid two-col-grid">
+            <button id="btn-add-rod" class="add-card-btn">
+              <span class="add-icon">⚡</span>
+              <span>＋ 帶電棒</span>
+            </button>
+            <button id="btn-add-sphere" class="add-card-btn">
+              <span class="add-icon">⚪</span>
+              <span>＋ 金屬球</span>
+            </button>
+            <button id="btn-add-electroscope" class="add-card-btn">
+              <span class="add-icon">🔬</span>
+              <span>＋ 驗電器</span>
+            </button>
+            <button id="btn-add-cage" class="add-card-btn">
+              <span class="add-icon">🛡️</span>
+              <span>＋ 法拉第籠</span>
+            </button>
+          </div>
+
+          <!-- 4 Suspended Pith Balls for Teacher Quizzes (Default Hidden Polarity) -->
+          <div class="sub-label" style="margin-top:8px;">懸吊測電小球（預設隱藏電性，便於布題）</div>
+          <div class="pith-add-grid">
+            <button id="btn-add-pith-pos" class="mini-btn" title="新增帶正電懸吊小球（預設隱藏電性）">＋ 正電球</button>
+            <button id="btn-add-pith-neg" class="mini-btn" title="新增帶負電懸吊小球（預設隱藏電性）">＋ 負電球</button>
+            <button id="btn-add-pith-neu" class="mini-btn" title="新增電中性懸吊小球（預設隱藏電性）">＋ 中性球</button>
+            <button id="btn-add-pith-rnd" class="mini-btn primary" title="隨機新增正／負／中性懸吊小球（預設隱藏電性）">＋ 隨機球</button>
+          </div>
+
+          <!-- Selected Component Controls -->
+          <div class="selected-box" id="selected-box">
+            <div class="selected-header">
+              <span class="selected-title">目前選取：<strong id="selected-name">金屬球 A</strong></span>
+              <span class="badge-charge neutral" id="selected-charge">Q = 0</span>
+            </div>
+
+            <!-- Pith Ball Individual Show/Hide Polarity Control -->
+            <div class="pith-toggle-box hidden" id="pith-toggle-box">
+              <button id="btn-sel-pith-reveal" class="mini-btn primary" style="width:100%;">
+                👁️ 顯示此小球電性
+              </button>
+            </div>
+
+            <!-- Adjustable Metal Sphere Radius & Potential V ∝ Q/R -->
+            <div class="sphere-size-box hidden" id="sphere-size-box">
+              <div class="slider-row">
+                <label for="sphere-radius-slider">球體半徑 R</label>
+                <input type="range" id="sphere-radius-slider" min="34" max="76" step="2" value="56" />
+                <span id="sphere-radius-val">5.6 cm</span>
+              </div>
+              <div class="potential-row">
+                <span>相對電位 <strong>V ∝ Q/R</strong>：</span>
+                <span class="badge-charge neutral" id="sphere-potential-val">0.0</span>
+              </div>
+            </div>
+
+            <div class="selected-actions two-col">
+              <button id="btn-sel-neutralize" class="mini-btn">歸零（恢復中性）</button>
+              <button id="btn-sel-remove" class="mini-btn danger">移除元件</button>
+            </div>
+            <button id="btn-sel-uncage" class="mini-btn hidden" style="width:100%;margin-top:6px;">
+              🛡️ 掀開法拉第籠
+            </button>
+          </div>
+          <p class="panel-note">
+            💡 接地線可接至<strong>金屬球、驗電器、法拉第籠或棒子</strong>：金屬導體整支放電，絕緣棒僅接觸點局部放電。
+          </p>
+        </section>
+
+        <!-- 3. Charge Conservation Table -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>電荷統計與守恆</h2>
+            <span class="panel-hint" id="conservation-status">總電荷守恆</span>
+          </div>
+          <div class="charge-table-wrap">
+            <table class="charge-table">
+              <thead>
+                <tr>
+                  <th>物體</th>
+                  <th class="col-pos">+</th>
+                  <th class="col-neg">−</th>
+                  <th>淨電荷 Q</th>
+                </tr>
+              </thead>
+              <tbody id="charge-tbody"></tbody>
+              <tfoot>
+                <tr>
+                  <td>系統總計</td>
+                  <td id="total-pos" class="col-pos">0</td>
+                  <td id="total-neg" class="col-neg">0</td>
+                  <td id="total-net">0</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+
+        <!-- 4. Guided Task Cards (Default Collapsed per sim-guided-task-cards) -->
+        <section class="panel panel-task-card collapsed" id="task-card-panel">
+          <div class="task-card-header" id="task-card-header">
+            <div class="task-header-left" id="btn-toggle-task-card" role="button" tabindex="0" aria-expanded="false">
+              <span class="task-title">🎯 探究任務卡</span>
+              <span class="task-star-summary" id="task-star-summary">★ 0/7</span>
+              <span class="task-chevron" id="task-chevron">▾</span>
+            </div>
+            <button id="btn-open-records" class="mini-btn" title="查看學習紀錄、換機碼與證書">
+              📋 紀錄
+            </button>
+          </div>
+
+          <div class="task-card-body hidden" id="task-card-body">
+            <!-- Template Mode Switcher: Inquiry Cards (A) vs Challenge Cards (B) -->
+            <div class="task-mode-tabs" id="task-mode-tabs">
+              <button type="button" class="task-mode-btn active" data-mode="inquiry">探究步驟卡 (5)</button>
+              <button type="button" class="task-mode-btn" data-mode="challenge">挑戰任務卡 (5)</button>
+            </div>
+
+            <!-- Card Selector -->
+            <div class="task-card-tabs" id="task-card-tabs"></div>
+
+            <!-- Step Progress Stars -->
+            <div class="task-step-dots" id="task-step-dots"></div>
+
+            <!-- Active Step Content -->
+            <div class="task-step-head">
+              <strong id="task-step-title">1-1 摩擦前帶電嗎？</strong>
+              <div class="task-step-tools">
+                <button id="btn-task-reset-step" class="link-btn" title="重設這一步的場景">↺ 重設這步</button>
+                <button id="btn-task-exit" class="link-btn danger" title="退出任務（進度會保留）">退出</button>
+              </div>
+            </div>
+
+            <div class="task-todo-box" id="task-todo-box"></div>
+
+            <!-- Prediction Question -->
+            <div class="task-predict-box" id="task-predict-box">
+              <div class="task-q" id="task-q"></div>
+              <div class="task-opts" id="task-opts"></div>
+            </div>
+
+            <!-- Action Checklist -->
+            <ul class="task-chk-list" id="task-chk-list"></ul>
+
+            <!-- Hint Toggle -->
+            <div class="task-hint-wrap">
+              <button id="btn-task-hint" class="link-btn">💡 需要提示？</button>
+              <div class="task-hint-box hidden" id="task-hint-box"></div>
+            </div>
+
+            <!-- Submit / Next Controls -->
+            <div class="task-footer-btns">
+              <button id="btn-task-check" class="mini-btn primary" disabled>我觀察好了，看結果</button>
+              <button id="btn-task-next" class="mini-btn hidden">下一步 →</button>
+            </div>
+
+            <!-- Feedback & Explanation -->
+            <div class="task-feedback hidden" id="task-feedback"></div>
+            <div class="task-explain hidden" id="task-explain"></div>
+          </div>
+        </section>
+
+        <!-- 5. Scenario Quick Steps (Shown when Task Card is collapsed) -->
+        <section class="panel panel-guide" id="guide-panel">
+          <div class="panel-header">
+            <h2 id="guide-title">實驗步驟引導</h2>
+            <span class="panel-hint" id="guide-progress">0/3</span>
+          </div>
+          <ol class="step-list" id="step-list"></ol>
+          <div class="tip-box hidden" id="mistake-alert">
+            <strong>⚠ 觀念提醒：</strong>
+            <span id="mistake-text"></span>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Records, Transfer Code & Certificate Modal -->
+  <div class="modal-backdrop hidden" id="records-modal" role="dialog" aria-modal="true" aria-labelledby="records-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="records-modal-title">📋 我的學習紀錄與證書</h2>
+        <button id="btn-close-records" class="icon-btn" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-notice">
+          紀錄僅儲存在本機瀏覽器，不會上傳；清除瀏覽器資料會消失，換裝置請使用下方「換機碼」。
+        </p>
+
+        <!-- Student Profile -->
+        <div class="profile-grid">
+          <label>班級<input type="text" id="rec-class" placeholder="如 801" maxlength="10" /></label>
+          <label>座號<input type="text" id="rec-seat" placeholder="如 05" maxlength="6" /></label>
+          <label>姓名<input type="text" id="rec-name" placeholder="請輸入姓名" maxlength="16" /></label>
+        </div>
+
+        <!-- Summary Stats -->
+        <div class="rec-stats-row" id="rec-stats-row"></div>
+
+        <!-- Step Records List -->
+        <div class="rec-list-wrap" id="rec-list-wrap"></div>
+
+        <!-- Transfer Code Section -->
+        <div class="rec-section">
+          <h3>🔄 換機碼（跨裝置接續進度）</h3>
+          <div class="rec-row">
+            <button id="btn-gen-code" class="mini-btn primary">產生並複製換機碼</button>
+            <input type="text" id="rec-code-input" placeholder="貼上 EL1. 開頭的換機碼..." />
+            <button id="btn-import-code" class="mini-btn">接續進度</button>
+          </div>
+          <div class="rec-msg hidden" id="rec-code-msg"></div>
+        </div>
+
+        <!-- Certificate Section -->
+        <div class="rec-section">
+          <h3>🏆 學習完成證書</h3>
+          <div class="rec-row">
+            <button id="btn-gen-cert" class="mini-btn primary">領取總證書（PNG）</button>
+            <button id="btn-toggle-verify" class="mini-btn">老師：核對證書</button>
+          </div>
+          <div class="cert-preview hidden" id="cert-preview">
+            <img id="cert-img" alt="靜電現象互動實驗室完成證書" />
+            <div class="cert-actions">
+              <span class="panel-hint">iPad 可長按圖片儲存至照片；電腦可按右側下載</span>
+              <a id="cert-download" class="mini-btn primary" download="靜電實驗室完成證書.png">下載 PNG</a>
+            </div>
+          </div>
+          <div class="verify-box hidden" id="verify-box">
+            <div class="verify-grid">
+              <input type="text" id="ver-class" placeholder="班級" />
+              <input type="text" id="ver-seat" placeholder="座號" />
+              <input type="text" id="ver-name" placeholder="姓名" />
+              <input type="text" id="ver-time" placeholder="完成時間 YYYY/MM/DD HH:MM:SS" />
+              <input type="number" id="ver-gold" placeholder="金星數" min="0" />
+              <input type="text" id="ver-code" placeholder="證書驗證碼" />
+            </div>
+            <button id="btn-run-verify" class="mini-btn primary">核對驗證碼</button>
+            <div class="rec-msg hidden" id="ver-msg"></div>
+          </div>
+        </div>
+
+        <!-- Danger / Teacher Reset -->
+        <div class="rec-danger-row">
+          <button id="btn-clear-my-rec" class="mini-btn danger">清除目前同學紀錄</button>
+          <button id="btn-clear-all-rec" class="mini-btn danger">老師：清除這台裝置全部紀錄</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts (works both on file:// and http://) -->
+  <script defer src="js/state.js"></script>
+  <script defer src="js/physics.js"></script>
+  <script defer src="js/renderer.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/sketch-layer.js"></script>
+  <script defer src="js/tasks.js"></script>
+  <script defer src="js/main.js"></script>
+</body>
+</html>
