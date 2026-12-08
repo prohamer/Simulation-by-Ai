@@ -5,6 +5,83 @@
 
   const els = {};
 
+  /* ==================== Scene Undo / Redo History ==================== */
+  const history = {
+    stack: [],
+    idx: -1,
+    max: 50
+  };
+
+  function captureSnapshot() {
+    const st = ElectroLab.state;
+    return JSON.stringify({
+      scenario: st.scenario,
+      allowContact: st.allowContact,
+      frictionPair: st.frictionPair,
+      rods: st.rods,
+      activeRodId: st.activeRodId,
+      cloth: st.cloth,
+      conductors: st.conductors,
+      wires: st.wires,
+      selectedId: st.selectedId,
+      selectedWireId: st.selectedWireId
+    });
+  }
+
+  function updateUndoRedoButtons() {
+    if (els.btnUndo) els.btnUndo.disabled = history.idx <= 0;
+    if (els.btnRedo) els.btnRedo.disabled = history.idx >= history.stack.length - 1;
+  }
+
+  function resetHistory() {
+    history.stack = [captureSnapshot()];
+    history.idx = 0;
+    updateUndoRedoButtons();
+  }
+
+  function pushHistory() {
+    const snap = captureSnapshot();
+    if (history.idx >= 0 && history.stack[history.idx] === snap) return;
+    history.stack = history.stack.slice(0, history.idx + 1);
+    history.stack.push(snap);
+    if (history.stack.length > history.max) {
+      history.stack.shift();
+    }
+    history.idx = history.stack.length - 1;
+    updateUndoRedoButtons();
+  }
+
+  function applySnapshot(snapStr) {
+    const data = JSON.parse(snapStr);
+    const st = ElectroLab.state;
+    st.allowContact = data.allowContact;
+    st.frictionPair = data.frictionPair;
+    st.rods = data.rods;
+    st.activeRodId = data.activeRodId;
+    st.cloth = data.cloth;
+    st.conductors = data.conductors;
+    st.wires = data.wires;
+    st.selectedId = data.selectedId;
+    st.selectedWireId = data.selectedWireId;
+    st.flowParticles = [];
+    st.contactIndicators = [];
+    if (els.chkAllowContact) els.chkAllowContact.checked = st.allowContact;
+    updateUndoRedoButtons();
+    syncAllUI();
+  }
+
+  function performUndo() {
+    if (history.idx <= 0) return;
+    history.idx -= 1;
+    applySnapshot(history.stack[history.idx]);
+  }
+
+  function performRedo() {
+    if (history.idx >= history.stack.length - 1) return;
+    history.idx += 1;
+    applySnapshot(history.stack[history.idx]);
+  }
+
   function $(id) {
     return document.getElementById(id);
   }
@@ -284,6 +361,7 @@
 
     state.wires.push(newWire);
     state.guide.done.wire = true;
+    pushHistory();
     syncAllUI();
   }
 
@@ -322,6 +400,7 @@
       if (wireIdx >= 0) {
         state.wires.splice(wireIdx, 1);
         state.selectedWireId = null;
+        pushHistory();
         syncAllUI();
         if (ElectroLab.tasks) {
           ElectroLab.tasks.evaluateOnRelease();
@@ -498,6 +577,7 @@
         try {
           canvas.releasePointerCapture(evt.pointerId);
         } catch (_) {}
+        pushHistory();
         if (ElectroLab.tasks) {
           ElectroLab.tasks.evaluateOnRelease();
           setTimeout(() => ElectroLab.tasks.evaluateOnRelease(), 380);
@@ -616,6 +696,16 @@
       els.btnSelPithReveal.textContent = sel.showCharge ? '🙈 隱藏此小球電性' : '👁️ 顯示此小球電性';
     } else {
       els.pithToggleBox.classList.add('hidden');
+    }
+
+    // Adjustable Initial Charge Q for Metal Sphere & Gold-Leaf Electroscope
+    if (sel.type === 'sphere' || sel.type === 'electroscope') {
+      els.conductorChargeBox.classList.remove('hidden');
+      const clampedQ = clamp(q, -8, 8);
+      els.conductorChargeSlider.value = String(clampedQ);
+      els.conductorChargeVal.textContent = formatQ(q);
+    } else {
+      els.conductorChargeBox.classList.add('hidden');
     }
 
     // Adjustable Metal Sphere Radius & Relative Potential V ∝ Q/R
@@ -1038,6 +1128,7 @@
         if (ElectroLab.tasks) ElectroLab.tasks.collapseTaskCard();
         ElectroLab.physics.loadScenario(sc);
         els.chkAllowContact.checked = ElectroLab.state.allowContact;
+        resetHistory();
         syncAllUI();
       });
     });
@@ -1061,7 +1152,67 @@
     els.btnReset.addEventListener('click', () => {
       ElectroLab.physics.loadScenario(ElectroLab.state.scenario);
       els.chkAllowContact.checked = ElectroLab.state.allowContact;
+      resetHistory();
       syncAllUI();
+    });
+
+    // Undo / Redo / Fullscreen / Right Sidebar Collapse / Help (?)
+    els.btnUndo.addEventListener('click', performUndo);
+    els.btnRedo.addEventListener('click', performRedo);
+
+    window.addEventListener('keydown', (e) => {
+      // Avoid interfering when SketchLayer is expanded or typing in input
+      const tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (ElectroLab.sketch && !ElectroLab.sketch.collapsed) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        performUndo();
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        e.preventDefault();
+        performRedo();
+      }
+    });
+
+    els.btnFullscreen.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen && document.exitFullscreen().catch(() => {});
+      }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+      const isFs = !!document.fullscreenElement;
+      els.btnFullscreen.textContent = isFs ? '✕' : '⛶';
+      els.btnFullscreen.title = isFs ? '退出全螢幕' : '切換全螢幕';
+    });
+
+    els.btnToggleSidebar.addEventListener('click', () => {
+      const ws = document.querySelector('.workspace');
+      if (!ws) return;
+      const collapsed = ws.classList.toggle('sidebar-collapsed');
+      els.btnToggleSidebar.textContent = collapsed ? '◧' : '◨';
+      els.btnToggleSidebar.setAttribute('aria-expanded', String(!collapsed));
+      els.btnToggleSidebar.title = collapsed ? '展開右側控制欄' : '收合右側控制欄';
+      window.dispatchEvent(new Event('resize'));
+    });
+
+    // Help Modal (?)
+    els.btnHelp.addEventListener('click', () => els.helpModal.classList.remove('hidden'));
+    els.btnCloseHelp.addEventListener('click', () => els.helpModal.classList.add('hidden'));
+    els.helpModal.addEventListener('click', (e) => {
+      if (e.target === els.helpModal) els.helpModal.classList.add('hidden');
+    });
+    els.helpTabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.htab;
+        els.helpTabBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        ['ops', 'scenes', 'tasks'].forEach((k) => {
+          const pane = $('help-pane-' + k);
+          if (pane) pane.classList.toggle('hidden', k !== key);
+        });
+      });
     });
 
     els.chkFlowArrows.addEventListener('change', (e) => {
@@ -1083,6 +1234,7 @@
     els.btnClearWires.addEventListener('click', () => {
       ElectroLab.state.wires = [];
       ElectroLab.state.selectedWireId = null;
+      pushHistory();
       syncAllUI();
     });
 
@@ -1143,6 +1295,7 @@
       autoSpreadConductorsIfCrowded(s);
       state.selectedId = s.id;
       state.guide.done.add = true;
+      pushHistory();
       syncAllUI();
     });
 
@@ -1155,6 +1308,7 @@
       autoSpreadConductorsIfCrowded(sc);
       state.selectedId = sc.id;
       state.guide.done.add = true;
+      pushHistory();
       syncAllUI();
     });
 
@@ -1171,12 +1325,21 @@
       syncAllUI();
     });
 
+    els.conductorChargeSlider.addEventListener('input', (e) => {
+      const sel = getSelectedEntity();
+      if (!sel || (sel.type !== 'sphere' && sel.type !== 'electroscope')) return;
+      ElectroLab.physics.setConductorCharge(sel, Number(e.target.value));
+      syncAllUI();
+    });
+    els.conductorChargeSlider.addEventListener('change', pushHistory);
+
     els.sphereRadiusSlider.addEventListener('input', (e) => {
       const sel = getSelectedEntity();
       if (!sel || sel.type !== 'sphere') return;
       ElectroLab.physics.setSphereRadius(sel, Number(e.target.value));
       syncAllUI();
     });
+    els.sphereRadiusSlider.addEventListener('change', pushHistory);
 
     // 4 Suspended Pith Ball Add Buttons (+, -, neutral, random — all default hidden!)
     const addPith = (mode) => {
@@ -1232,6 +1395,7 @@
       const sel = getSelectedEntity();
       if (!sel) return;
       ElectroLab.physics.neutralizeEntity(sel);
+      pushHistory();
       syncAllUI();
     });
 
@@ -1268,9 +1432,17 @@
     els.tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
     els.btnViewMode = $('btn-view-mode');
     els.viewModeLabel = $('view-mode-label');
+    els.btnUndo = $('btn-undo');
+    els.btnRedo = $('btn-redo');
     els.btnTheme = $('btn-theme');
     els.themeIcon = $('theme-icon');
     els.btnReset = $('btn-reset');
+    els.btnFullscreen = $('btn-fullscreen');
+    els.btnToggleSidebar = $('btn-toggle-sidebar');
+    els.btnHelp = $('btn-help');
+    els.helpModal = $('help-modal');
+    els.btnCloseHelp = $('btn-close-help');
+    els.helpTabBtns = Array.from(document.querySelectorAll('#help-tabs .help-tab-btn'));
 
     els.chkFlowArrows = $('chk-flow-arrows');
     els.chkFieldHints = $('chk-field-hints');
@@ -1317,6 +1489,9 @@
     els.selectedBox = $('selected-box');
     els.selectedName = $('selected-name');
     els.selectedCharge = $('selected-charge');
+    els.conductorChargeBox = $('conductor-charge-box');
+    els.conductorChargeSlider = $('conductor-charge-slider');
+    els.conductorChargeVal = $('conductor-charge-val');
     els.sphereSizeBox = $('sphere-size-box');
     els.sphereRadiusSlider = $('sphere-radius-slider');
     els.sphereRadiusVal = $('sphere-radius-val');
@@ -1352,6 +1527,8 @@
   ElectroLab.ui = {
     initUI: initUI,
     syncAllUI: syncAllUI,
+    pushHistory: pushHistory,
+    resetHistory: resetHistory,
     isHostInteractiveHit: isHostInteractiveHit
   };
 })(window);

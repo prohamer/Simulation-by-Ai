@@ -45,6 +45,7 @@
     ElectroLab.ui.initUI(canvas);
     ElectroLab.physics.loadScenario('friction');
     document.getElementById('chk-allow-contact').checked = ElectroLab.state.allowContact;
+    ElectroLab.ui.resetHistory();
     ElectroLab.ui.syncAllUI();
     if (ElectroLab.tasks) {
       ElectroLab.tasks.initTasks();

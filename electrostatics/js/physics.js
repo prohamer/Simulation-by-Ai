@@ -459,6 +459,35 @@
     return getCharge(sphere) / (sphere.radius / SPHERE_RADIUS);
   }
 
+  /**
+   * Set exact net charge Q (-8..+8) on a Metal Sphere or Gold-Leaf Electroscope
+   */
+  function setConductorCharge(entity, targetQ) {
+    if (!entity || (entity.type !== 'sphere' && entity.type !== 'electroscope')) return;
+    const q = clamp(Math.round(targetQ), -8, 8);
+    const targetE = clamp(entity.protons.length - q, 2, 24);
+    const curE = entity.electrons.length;
+
+    if (targetE > curE) {
+      const need = targetE - curE;
+      for (let i = 0; i < need; i++) {
+        if (entity.type === 'sphere') {
+          const ang = Math.random() * Math.PI * 2;
+          const r = (entity.radius - 14) * Math.sqrt(Math.random());
+          entity.electrons.push({ lx: Math.cos(ang) * r, ly: Math.sin(ang) * r, vx: 0, vy: 0 });
+        } else {
+          entity.electrons.push({
+            u: 0.1 + Math.random() * 0.8,
+            vu: 0,
+            side: entity.electrons.length % 2 === 0 ? -1 : 1
+          });
+        }
+      }
+    } else if (targetE < curE) {
+      entity.electrons.splice(targetE);
+    }
+  }
+
   function syncCageGeometry(state) {
     for (let i = state.conductors.length - 1; i >= 0; i--) {
       const c = state.conductors[i];
@@ -1775,6 +1804,7 @@
     getCageEnclosing: getCageEnclosing,
     setSphereRadius: setSphereRadius,
     getSpherePotential: getSpherePotential,
+    setConductorCharge: setConductorCharge,
     getCharge: getCharge,
     getRodTip: getRodTip,
     getConductorFocusPoint: getConductorFocusPoint,
