@@ -18,6 +18,13 @@
     ctx.closePath();
   }
 
+  function drawTinyParticle(ctx, x, y, sign, radius, theme) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = sign > 0 ? theme.protonFill : theme.electronFill;
+    ctx.fill();
+  }
+
   function drawChargeDot(ctx, x, y, sign, radius, theme, isElectron) {
     ctx.save();
     if (isElectron) {
@@ -342,17 +349,25 @@
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Induction Zone Shading
-    if (state.showFieldHints && Math.abs(sphere.polarizationX) > 0.14) {
+    // 2D Polarization magnitude & angle (points toward electron accumulation!)
+    const polX = sphere.polarizationX || 0;
+    const polY = sphere.polarizationY || 0;
+    const polMag = Math.hypot(polX, polY);
+    const polAngle = Math.atan2(polY, polX);
+
+    // Induction Zone Shading (true 2D orientation!)
+    if (state.showFieldHints && polMag > 0.12) {
       ctx.save();
       ctx.beginPath();
       ctx.arc(x, y, radius - 1, 0, Math.PI * 2);
       ctx.clip();
-      const negOnLeft = sphere.polarizationX < 0;
-      ctx.fillStyle = negOnLeft ? theme.hintNeg : theme.hintPos;
-      ctx.fillRect(x - radius, y - radius, radius, radius * 2);
-      ctx.fillStyle = negOnLeft ? theme.hintPos : theme.hintNeg;
-      ctx.fillRect(x, y - radius, radius, radius * 2);
+      ctx.translate(x, y);
+      ctx.rotate(polAngle);
+      // +X after rotation points toward accumulated electrons (negative side)
+      ctx.fillStyle = theme.hintNeg;
+      ctx.fillRect(0, -radius, radius, radius * 2);
+      ctx.fillStyle = theme.hintPos;
+      ctx.fillRect(-radius, -radius, radius, radius * 2);
       ctx.restore();
     }
 
@@ -380,25 +395,61 @@
       for (const e of sphere.electrons) {
         drawChargeDot(ctx, x + e.lx, y + e.ly, -1, 5.4, theme, true);
       }
+    } else if (state.viewMode === 'dense') {
+      // High-density particle view: ~72 vibrating atomic nuclei + free electron sea (color-only)
+      const now = performance.now() * 0.006;
+      const rings = [
+        { r: radius * 0.8, n: 28 },
+        { r: radius * 0.56, n: 22 },
+        { r: radius * 0.34, n: 14 },
+        { r: radius * 0.14, n: 8 }
+      ];
+      let idx = 0;
+      const maxR = radius - 5;
+      // 1. Fixed atomic nuclei with tiny thermal lattice vibration
+      for (const ring of rings) {
+        for (let i = 0; i < ring.n; i++) {
+          const a = (i / ring.n) * Math.PI * 2 + ring.r * 0.03;
+          const jx = Math.sin(now * 2.1 + idx * 1.7) * 0.7;
+          const jy = Math.cos(now * 1.9 + idx * 2.3) * 0.7;
+          drawTinyParticle(ctx, x + Math.cos(a) * ring.r + jx, y + Math.sin(a) * ring.r + jy, 1, 2.3, theme);
+          idx++;
+        }
+      }
+      // 2. Dense free electron sea drifting in 2D with (polX, polY) + lively thermal motion
+      const eCount = Math.max(12, Math.min(130, 72 - q * 6));
+      const shiftX = polX * (radius * 0.72);
+      const shiftY = polY * (radius * 0.72);
+      for (let i = 0; i < eCount; i++) {
+        const gAngle = i * 2.39996;
+        const gR = Math.sqrt((i + 0.5) / eCount) * (radius - 7);
+        let lx = Math.cos(gAngle) * gR + shiftX + Math.sin(now * 3.4 + i * 2.9) * 2.4;
+        let ly = Math.sin(gAngle) * gR + shiftY + Math.cos(now * 3.1 + i * 3.7) * 2.4;
+        const d = Math.hypot(lx, ly);
+        if (d > maxR) {
+          lx = (lx / d) * maxR;
+          ly = (ly / d) * maxR;
+        }
+        drawTinyParticle(ctx, x + lx, y + ly, -1, 2.0, theme);
+      }
     } else {
-      const pol = sphere.polarizationX;
-      if (q === 0 && Math.abs(pol) > 0.14) {
-        const count = Math.min(4, Math.max(2, Math.round(Math.abs(pol) * 9)));
-        const leftSign = pol < 0 ? -1 : 1;
-        const rightSign = -leftSign;
+      // Macro view: true 2D induced charge orientation along polAngle!
+      const rSurface = radius - 15;
+      if (q === 0 && polMag > 0.12) {
+        const count = Math.min(4, Math.max(2, Math.round(polMag * 9)));
         for (let i = 0; i < count; i++) {
-          const spread = (i - (count - 1) * 0.5) * 20;
-          const arcX = Math.sqrt(Math.max(100, (radius - 15) * (radius - 15) - spread * spread));
-          drawChargeDot(ctx, x - arcX, y + spread, leftSign, 7.5, theme, leftSign < 0);
-          drawChargeDot(ctx, x + arcX, y + spread, rightSign, 7.5, theme, rightSign < 0);
+          const dAng = (i - (count - 1) * 0.5) * 0.42;
+          const negAng = polAngle + dAng;
+          const posAng = polAngle + Math.PI + dAng;
+          drawChargeDot(ctx, x + Math.cos(negAng) * rSurface, y + Math.sin(negAng) * rSurface, -1, 7.2, theme, true);
+          drawChargeDot(ctx, x + Math.cos(posAng) * rSurface, y + Math.sin(posAng) * rSurface, 1, 7.2, theme, false);
         }
       } else if (q !== 0) {
         const sign = q > 0 ? 1 : -1;
         const count = Math.min(10, Math.abs(q));
-        const rSurface = radius - 14;
         for (let i = 0; i < count; i++) {
           const angle = (i / count) * Math.PI * 2;
-          drawChargeDot(ctx, x + Math.cos(angle) * rSurface, y + Math.sin(angle) * rSurface, sign, 7.5, theme, sign < 0);
+          drawChargeDot(ctx, x + Math.cos(angle) * rSurface, y + Math.sin(angle) * rSurface, sign, 7.2, theme, sign < 0);
         }
       }
     }
@@ -479,13 +530,29 @@
       ctx.setLineDash([]);
     }
 
-    // Outer shell charges (Micro vs Macro)
+    // Outer shell charges (Micro vs Dense vs Macro)
     if (state.viewMode === 'micro') {
       for (const p of cage.protons) {
         drawChargeDot(ctx, x + p.lx, y + p.ly, 1, 5.2, theme, false);
       }
       for (const e of cage.electrons) {
         drawChargeDot(ctx, x + e.lx, y + e.ly, -1, 4.6, theme, true);
+      }
+    } else if (state.viewMode === 'dense') {
+      const now = performance.now() * 0.006;
+      const rShell = radius - 8;
+      const nP = 80;
+      for (let i = 0; i < nP; i++) {
+        const a = (i / nP) * Math.PI * 2;
+        const j = Math.sin(now * 2 + i * 1.9) * 0.6;
+        drawTinyParticle(ctx, x + Math.cos(a) * (rShell + j), y + Math.sin(a) * (rShell + j), 1, 2.1, theme);
+      }
+      const nE = Math.max(16, Math.min(130, nP - q * 5));
+      for (let i = 0; i < nE; i++) {
+        let a = (i / nE) * Math.PI * 2;
+        // Shift angular density toward polarized side
+        a += -Math.sin(a) * cage.polarizationX * 0.65 + Math.sin(now * 3.2 + i * 2.7) * 0.04;
+        drawTinyParticle(ctx, x + Math.cos(a) * (rShell - 2), y + Math.sin(a) * (rShell - 2), -1, 1.9, theme);
       }
     } else {
       const pol = cage.polarizationX;
@@ -652,6 +719,47 @@
       for (const e of scope.electrons) {
         const pos = getElectroscopeElectronPos(scope, e);
         drawChargeDot(ctx, pos.x, pos.y, -1, 4.6, theme, true);
+      }
+    } else if (state.viewMode === 'dense') {
+      const now = performance.now() * 0.006;
+      // 30 nuclei on knob + 30 on leaves
+      for (let i = 0; i < 30; i++) {
+        const a = i * 2.39996;
+        const r = Math.sqrt((i + 0.5) / 30) * (knobRadius - 4);
+        drawTinyParticle(ctx, x + Math.cos(a) * r + Math.sin(now * 2 + i) * 0.5, knobY + Math.sin(a) * r, 1, 2.0, theme);
+      }
+      for (let i = 0; i < 30; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const d = 10 + (Math.floor(i / 2) / 14) * (leafLength - 14);
+        const ang = side * scope.leafAngle;
+        drawTinyParticle(ctx, x + Math.sin(ang) * d, hingeY + Math.cos(ang) * d, 1, 2.0, theme);
+      }
+      const nLeafE = Math.max(4, Math.min(58, 30 - scope.leafNetCharge * 5));
+      const nKnobE = Math.max(4, Math.min(58, 30 - (q - scope.leafNetCharge) * 5));
+      for (let i = 0; i < nKnobE; i++) {
+        const a = i * 2.39996 + 0.5;
+        const r = Math.sqrt((i + 0.5) / nKnobE) * (knobRadius - 4);
+        drawTinyParticle(
+          ctx,
+          x + Math.cos(a) * r + Math.sin(now * 3.5 + i * 2.1) * 1.8,
+          knobY + Math.sin(a) * r + Math.cos(now * 3.2 + i * 2.5) * 1.8,
+          -1,
+          1.8,
+          theme
+        );
+      }
+      for (let i = 0; i < nLeafE; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const d = 10 + ((i / nLeafE) * (leafLength - 14));
+        const ang = side * scope.leafAngle;
+        drawTinyParticle(
+          ctx,
+          x + Math.sin(ang) * d + Math.sin(now * 3.4 + i) * 1.4,
+          hingeY + Math.cos(ang) * d + Math.cos(now * 3.1 + i) * 1.4,
+          -1,
+          1.8,
+          theme
+        );
       }
     } else {
       const qLeaf = scope.leafNetCharge;
@@ -884,7 +992,75 @@
     }
 
     // Charges on rod
-    if (rod.isConductor) {
+    if (state.viewMode === 'dense') {
+      // High-density particle mode on rod (~72 nuclei + uniformly distributed 2D electrons!)
+      const now = performance.now() * 0.006;
+      const q = ElectroLab.physics.getCharge(rod);
+      const cols = 18;
+      const rows = 4;
+      const totalSlots = cols * rows; // 72
+
+      // 1. Draw 72 fixed atomic nuclei uniformly across 18x4 grid with gentle lattice vibration
+      let idx = 0;
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < rows; r++) {
+          const lx = -18 + (c / (cols - 1)) * 92;
+          const ly = -10 + (r / (rows - 1)) * 20;
+          const jx = Math.sin(now * 2.1 + idx * 1.3) * 0.55;
+          const jy = Math.cos(now * 2.0 + idx * 1.7) * 0.55;
+          drawTinyParticle(ctx, rod.x + lx + jx, rod.y + ly + jy, 1, 2.0, theme);
+          idx++;
+        }
+      }
+
+      const nE = Math.max(12, Math.min(130, totalSlots - q * 6));
+      if (rod.isConductor) {
+        // Metal rod: free electrons distributed uniformly across ALL 4 rows & 18 cols, drifting freely in 2D!
+        const shiftX = (rod.polarizationX || 0) * 34;
+        const shiftY = (rod.polarizationY || 0) * 7;
+        for (let i = 0; i < nE; i++) {
+          // 2D quasi-random R2 sequence guarantees uniform coverage of full width AND full height for ANY nE!
+          const u = ((i + 0.5) * 0.7548776662) % 1;
+          const v = ((i + 0.5) * 0.569840291) % 1;
+          let lx = -18 + u * 92 + shiftX + Math.sin(now * 3.5 + i * 2.1) * 2.3;
+          let ly = -10 + v * 20 + shiftY + Math.cos(now * 3.1 + i * 2.7) * 2.1;
+          lx = Math.max(-20, Math.min(76, lx));
+          ly = Math.max(-12, Math.min(12, ly));
+          drawTinyParticle(ctx, rod.x + lx, rod.y + ly, -1, 1.85, theme);
+        }
+      } else {
+        // Insulator rod: uniform across all 4 rows within each of the 6 physical columns + local dielectric shift!
+        const dx = rod.dipoleX || 0;
+        const dy = rod.dipoleY || 0;
+        const colE = [0, 0, 0, 0, 0, 0];
+        for (const e of rod.electrons) {
+          let bestCol = 0;
+          let bestD = Infinity;
+          for (let c = 0; c < 6; c++) {
+            const cx = -14 + c * 16.5;
+            const d = Math.abs(e.lx - cx);
+            if (d < bestD) {
+              bestD = d;
+              bestCol = c;
+            }
+          }
+          colE[bestCol] += 1;
+        }
+        // Each physical column covers 3 visual sub-columns x 4 rows = 12 nuclei (2 physical protons -> 6x)
+        for (let seg = 0; seg < 6; seg++) {
+          const segCount = Math.max(0, colE[seg] * 6);
+          const xMin = -18 + seg * (92 / 6);
+          const segW = 92 / 6;
+          for (let k = 0; k < segCount; k++) {
+            const u = ((k + 0.5) * 0.7548776662 + seg * 0.17) % 1;
+            const v = ((k + 0.5) * 0.569840291 + seg * 0.31) % 1;
+            const lx = xMin + u * segW + dx + Math.sin(now * 2.8 + (seg * 20 + k) * 1.9) * 1.0;
+            const ly = -10 + v * 20 + dy + Math.cos(now * 2.6 + (seg * 20 + k) * 2.3) * 1.0;
+            drawTinyParticle(ctx, rod.x + lx, rod.y + ly, -1, 1.85, theme);
+          }
+        }
+      }
+    } else if (rod.isConductor) {
       // Metal Rod: behaves like a conductor (fixed protons + free mobile electrons!)
       if (state.viewMode === 'micro') {
         for (const p of rod.protons) {
@@ -909,8 +1085,10 @@
         }
       }
     } else {
-      // Insulator Rod (Glass / Plastic): draw exact localized charges!
-      // Compute local net charge per column so local grounding visibly clears ONLY the touched spot!
+      // Insulator Rod (Glass / Plastic): draw exact localized charges + local dielectric shift when neutral!
+      const now = performance.now() * 0.006;
+      const dx = rod.dipoleX || 0;
+      const dy = rod.dipoleY || 0;
       const colNet = [0, 0, 0, 0, 0, 0];
       for (const p of rod.protons) {
         colNet[p.col] += 1;
@@ -930,11 +1108,19 @@
       }
 
       if (state.viewMode === 'micro' && rod.charge === 0) {
-        // Show paired +/- when neutral in micro view
+        // Show paired +/- with subtle bound-electron dielectric shift & vibration!
         for (let c = 0; c < 6; c += 2) {
           const cx = rod.x - 14 + c * 16.5;
           drawChargeDot(ctx, cx, rod.y - 5, 1, 4.8, theme, false);
-          drawChargeDot(ctx, cx + 8, rod.y + 6, -1, 4.5, theme, true);
+          drawChargeDot(
+            ctx,
+            cx + 7 + dx + Math.sin(now * 3 + c) * 0.9,
+            rod.y + 5 + dy + Math.cos(now * 2.7 + c) * 0.9,
+            -1,
+            4.5,
+            theme,
+            true
+          );
         }
       } else {
         for (let c = 0; c < 6; c++) {
@@ -943,11 +1129,12 @@
           const sign = net > 0 ? 1 : -1;
           const cx = rod.x - 14 + c * 16.5;
           const absN = Math.min(2, Math.abs(net));
+          const exShift = sign < 0 ? dx * 0.5 : 0;
           if (absN === 1) {
-            drawChargeDot(ctx, cx, rod.y, sign, 5.8, theme, sign < 0);
+            drawChargeDot(ctx, cx + exShift, rod.y, sign, 5.8, theme, sign < 0);
           } else {
-            drawChargeDot(ctx, cx, rod.y - 7.5, sign, 5.8, theme, sign < 0);
-            drawChargeDot(ctx, cx, rod.y + 7.5, sign, 5.8, theme, sign < 0);
+            drawChargeDot(ctx, cx + exShift, rod.y - 7.5, sign, 5.8, theme, sign < 0);
+            drawChargeDot(ctx, cx + exShift, rod.y + 7.5, sign, 5.8, theme, sign < 0);
           }
         }
       }
@@ -1050,24 +1237,21 @@
     ctx.lineTo(pb.ballX, pb.ballY);
     ctx.stroke();
 
-    // Suspended pith ball body
+    // Suspended pith ball body — ALWAYS neutral high-contrast fill so red/cyan charges NEVER blend in!
     ctx.beginPath();
     ctx.arc(pb.ballX, pb.ballY, pb.radius, 0, Math.PI * 2);
+    ctx.fillStyle = state.theme === 'dark' ? '#273449' : '#f1f5f9';
     if (!pb.showCharge) {
-      ctx.fillStyle = theme.sphereGradMid;
       ctx.strokeStyle = isSelected ? theme.sphereSelected : theme.sphereStroke;
     } else if (q > 0) {
-      ctx.fillStyle = theme.protonFill;
       ctx.strokeStyle = theme.protonFill;
     } else if (q < 0) {
-      ctx.fillStyle = theme.electronFill;
       ctx.strokeStyle = theme.electronFill;
     } else {
-      ctx.fillStyle = theme.sphereGradMid;
       ctx.strokeStyle = theme.sphereStroke;
     }
     ctx.fill();
-    ctx.lineWidth = isSelected ? 2.6 : 1.8;
+    ctx.lineWidth = isSelected ? 2.8 : 2.2;
     ctx.stroke();
 
     if (isSelected) {
@@ -1080,22 +1264,54 @@
       ctx.setLineDash([]);
     }
 
-    // Center symbol ('?' when hidden; '+' / '−' / '0' when revealed)
-    ctx.font = '700 15px "Noto Sans TC", sans-serif';
+    // Center symbol ('?' when hidden; colored '+' / '−' / '0' or dense dielectric dipoles when revealed)
+    ctx.font = '700 16px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (!pb.showCharge) {
       ctx.fillStyle = theme.labelText;
       ctx.fillText('?', pb.ballX, pb.ballY + 1);
+    } else if (state.viewMode === 'dense') {
+      const now = performance.now() * 0.006;
+      const dx = pb.dipoleX || 0;
+      const dy = pb.dipoleY || 0;
+      const nP = 16;
+      for (let i = 0; i < nP; i++) {
+        const a = i * 2.39996;
+        const r = Math.sqrt((i + 0.5) / nP) * (pb.radius - 4);
+        drawTinyParticle(ctx, pb.ballX + Math.cos(a) * r, pb.ballY + Math.sin(a) * r, 1, 1.9, theme);
+      }
+      const nE = Math.max(4, Math.min(28, nP - q * 3));
+      for (let i = 0; i < nE; i++) {
+        const a = i * 2.39996;
+        const r = Math.sqrt((i + 0.5) / nE) * (pb.radius - 5);
+        drawTinyParticle(
+          ctx,
+          pb.ballX + Math.cos(a) * r + dx * 0.65 + Math.sin(now * 3 + i) * 0.9,
+          pb.ballY + Math.sin(a) * r + dy * 0.65 + Math.cos(now * 2.8 + i) * 0.9,
+          -1,
+          1.8,
+          theme
+        );
+      }
     } else if (q > 0) {
-      ctx.fillStyle = theme.protonText;
+      ctx.fillStyle = theme.protonFill;
       ctx.fillText('+', pb.ballX, pb.ballY + 0.5);
     } else if (q < 0) {
-      ctx.fillStyle = theme.electronText;
+      ctx.fillStyle = theme.electronFill;
       ctx.fillText('−', pb.ballX, pb.ballY + 0.5);
     } else {
-      ctx.fillStyle = theme.labelText;
-      ctx.fillText('0', pb.ballX, pb.ballY + 0.5);
+      const dx = pb.dipoleX || 0;
+      const dy = pb.dipoleY || 0;
+      const dMag = Math.hypot(dx, dy);
+      if (dMag > 0.8) {
+        const ang = Math.atan2(dy, dx);
+        drawTinyParticle(ctx, pb.ballX + Math.cos(ang) * 6, pb.ballY + Math.sin(ang) * 6, -1, 3.6, theme);
+        drawTinyParticle(ctx, pb.ballX - Math.cos(ang) * 6, pb.ballY - Math.sin(ang) * 6, 1, 3.6, theme);
+      } else {
+        ctx.fillStyle = theme.labelText;
+        ctx.fillText('0', pb.ballX, pb.ballY + 0.5);
+      }
     }
 
     // Bench label (hides charge as '?' unless revealed!)

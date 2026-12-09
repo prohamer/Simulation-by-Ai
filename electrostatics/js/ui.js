@@ -29,8 +29,12 @@
   }
 
   function updateUndoRedoButtons() {
-    if (els.btnUndo) els.btnUndo.disabled = history.idx <= 0;
-    if (els.btnRedo) els.btnRedo.disabled = history.idx >= history.stack.length - 1;
+    const canUndo = history.idx > 0;
+    const canRedo = history.idx < history.stack.length - 1;
+    if (els.btnUndo) els.btnUndo.disabled = !canUndo;
+    if (els.btnRedo) els.btnRedo.disabled = !canRedo;
+    if (els.btnQUndo) els.btnQUndo.disabled = !canUndo;
+    if (els.btnQRedo) els.btnQRedo.disabled = !canRedo;
   }
 
   function resetHistory() {
@@ -674,6 +678,20 @@
     els.wireCount.textContent = String(state.wires.length);
     els.btnClearWires.classList.toggle('hidden', state.wires.length === 0);
 
+    // Sync Canvas Quick Icon Group buttons
+    const piths = state.conductors.filter((c) => c.type === 'pithball');
+    if (els.btnQPithEye) {
+      els.btnQPithEye.disabled = piths.length === 0;
+      const anyVisible = piths.some((p) => p.showCharge);
+      els.btnQPithEye.classList.toggle('active', piths.length > 0 && anyVisible);
+      els.btnQPithEye.title = anyVisible ? '全部測電小球：改為隱藏電性' : '全部測電小球：顯示電性';
+    }
+    if (els.btnQDuplicate) els.btnQDuplicate.disabled = !sel || sel.type === 'cage';
+    if (els.btnQDelOne) els.btnQDelOne.disabled = !sel;
+    if (els.btnQClearAll) {
+      els.btnQClearAll.disabled = state.conductors.length === 0 && state.rods.length === 0 && !state.cloth.active;
+    }
+
     if (!sel) {
       els.selectedBox.classList.add('hidden');
       return;
@@ -725,8 +743,8 @@
       sel.type === 'cage' ? sel : ElectroLab.physics.getCageEnclosing(sel.id, state);
     els.btnSelUncage.classList.toggle('hidden', !relatedCage);
 
-    const totalEntities = state.conductors.length + state.rods.length;
-    els.btnSelRemove.disabled = totalEntities <= 1;
+    // Allow removing any selected element (even down to empty canvas!)
+    els.btnSelRemove.disabled = false;
 
     const spheres = state.conductors.filter((c) => c.type === 'sphere');
     if (state.scenario === 'two-spheres' && spheres.length >= 2) {
@@ -1135,8 +1153,15 @@
 
     els.btnViewMode.addEventListener('click', () => {
       const state = ElectroLab.state;
-      state.viewMode = state.viewMode === 'micro' ? 'macro' : 'micro';
-      els.viewModeLabel.textContent = state.viewMode === 'micro' ? '微觀電子視圖' : '巨觀淨電荷視圖';
+      const order = ['micro', 'dense', 'macro'];
+      const labels = {
+        micro: '微觀電子視圖',
+        dense: '高密度粒子視圖',
+        macro: '巨觀淨電荷視圖'
+      };
+      const nextIdx = (order.indexOf(state.viewMode) + 1) % order.length;
+      state.viewMode = order[nextIdx];
+      els.viewModeLabel.textContent = labels[state.viewMode];
       if (ElectroLab.tasks) ElectroLab.tasks.evaluateOnRelease();
     });
 
@@ -1149,16 +1174,103 @@
       if (skRoot) skRoot.classList.toggle('sk-light', state.theme === 'light');
     });
 
-    els.btnReset.addEventListener('click', () => {
+    const resetCurrentScenario = () => {
       ElectroLab.physics.loadScenario(ElectroLab.state.scenario);
       els.chkAllowContact.checked = ElectroLab.state.allowContact;
       resetHistory();
       syncAllUI();
-    });
+    };
+    els.btnReset.addEventListener('click', resetCurrentScenario);
+    els.btnQReset.addEventListener('click', resetCurrentScenario);
 
-    // Undo / Redo / Fullscreen / Right Sidebar Collapse / Help (?)
+    // Undo / Redo (Topbar + Canvas Quick Bar)
     els.btnUndo.addEventListener('click', performUndo);
     els.btnRedo.addEventListener('click', performRedo);
+    els.btnQUndo.addEventListener('click', performUndo);
+    els.btnQRedo.addEventListener('click', performRedo);
+
+    // Duplicate currently selected element
+    els.btnQDuplicate.addEventListener('click', () => {
+      const state = ElectroLab.state;
+      const sel = getSelectedEntity();
+      if (!sel || sel.type === 'cage') return;
+
+      if (sel.type === 'rod') {
+        if (state.rods.length >= 3) return;
+        const copy = ElectroLab.physics.createRod(
+          clamp(sel.x + 28, 100, state.width - 110),
+          clamp(sel.y + 48, 76, state.benchY - 60),
+          {
+            material: sel.material,
+            polarity: sel.polarity,
+            strength: sel.strength,
+            charge: ElectroLab.physics.getCharge(sel)
+          }
+        );
+        state.rods.push(copy);
+        state.activeRodId = copy.id;
+        state.selectedId = copy.id;
+        ElectroLab.physics.refreshAllRodNames();
+      } else if (sel.type === 'sphere') {
+        if (state.conductors.length >= 6) return;
+        const x = findFreeBenchX();
+        const copy = ElectroLab.physics.createSphere(x, state.benchY - 148);
+        ElectroLab.physics.setSphereRadius(copy, sel.radius);
+        ElectroLab.physics.setConductorCharge(copy, ElectroLab.physics.getCharge(sel));
+        state.conductors.push(copy);
+        autoSpreadConductorsIfCrowded(copy);
+        state.selectedId = copy.id;
+      } else if (sel.type === 'electroscope') {
+        if (state.conductors.length >= 6) return;
+        const x = findFreeBenchX();
+        const copy = ElectroLab.physics.createElectroscope(x, state.benchY);
+        ElectroLab.physics.setConductorCharge(copy, ElectroLab.physics.getCharge(sel));
+        state.conductors.push(copy);
+        autoSpreadConductorsIfCrowded(copy);
+        state.selectedId = copy.id;
+      } else if (sel.type === 'pithball') {
+        if (state.conductors.length >= 6) return;
+        const x = findFreeBenchX();
+        const q = ElectroLab.physics.getCharge(sel);
+        const mode = q > 0 ? 'pos' : q < 0 ? 'neg' : 'neutral';
+        const copy = ElectroLab.physics.createPithBall(x, state.benchY, mode);
+        copy.showCharge = sel.showCharge;
+        state.conductors.push(copy);
+        autoSpreadConductorsIfCrowded(copy);
+        state.selectedId = copy.id;
+      }
+      pushHistory();
+      syncAllUI();
+    });
+
+    // Toggle all pith balls polarity visibility (Eye button)
+    els.btnQPithEye.addEventListener('click', () => {
+      const piths = ElectroLab.state.conductors.filter((c) => c.type === 'pithball');
+      if (piths.length === 0) return;
+      const shouldShow = piths.some((p) => !p.showCharge);
+      for (const p of piths) p.showCharge = shouldShow;
+      syncAllUI();
+    });
+
+    // Clear ALL to a completely blank canvas (3 trash icons, Undoable!)
+    els.btnQClearAll.addEventListener('click', () => {
+      const state = ElectroLab.state;
+      state.rods = [];
+      state.conductors = [];
+      state.wires = [];
+      state.flowParticles = [];
+      state.sparks = [];
+      state.contactIndicators = [];
+      state.cloth.active = false;
+      state.activeRodId = null;
+      state.selectedId = null;
+      state.selectedWireId = null;
+      state.cagePlaceMode = false;
+      state.wireToolActive = false;
+      state.draftWire = null;
+      pushHistory();
+      syncAllUI();
+    });
 
     window.addEventListener('keydown', (e) => {
       // Avoid interfering when SketchLayer is expanded or typing in input
@@ -1399,11 +1511,10 @@
       syncAllUI();
     });
 
-    els.btnSelRemove.addEventListener('click', () => {
+    const removeSelectedEntity = () => {
       const state = ElectroLab.state;
       const sel = getSelectedEntity();
       if (!sel) return;
-      if (state.conductors.length + state.rods.length <= 1) return;
 
       ElectroLab.physics.removeWiresForEntity(sel.id);
       if (sel.type === 'rod') {
@@ -1416,8 +1527,11 @@
         if (idx >= 0) state.conductors.splice(idx, 1);
       }
       state.selectedId = (state.conductors[0] || state.rods[0] || {}).id || null;
+      pushHistory();
       syncAllUI();
-    });
+    };
+    els.btnSelRemove.addEventListener('click', removeSelectedEntity);
+    els.btnQDelOne.addEventListener('click', removeSelectedEntity);
   }
 
   function syncAllUI() {
@@ -1447,6 +1561,14 @@
     els.chkFlowArrows = $('chk-flow-arrows');
     els.chkFieldHints = $('chk-field-hints');
     els.chkAllowContact = $('chk-allow-contact');
+
+    els.btnQDuplicate = $('btn-q-duplicate');
+    els.btnQPithEye = $('btn-q-pith-eye');
+    els.btnQDelOne = $('btn-q-del-one');
+    els.btnQClearAll = $('btn-q-clear-all');
+    els.btnQUndo = $('btn-q-undo');
+    els.btnQRedo = $('btn-q-redo');
+    els.btnQReset = $('btn-q-reset');
 
     els.btnWireTool = $('btn-wire-tool');
     els.btnClearWires = $('btn-clear-wires');

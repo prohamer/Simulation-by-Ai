@@ -144,6 +144,7 @@
       charge: 0,
       contactTimer: 0,
       polarizationX: 0,
+      polarizationY: 0,
       rubAnim: null,
       rechargeFlash: 0
     };
@@ -363,7 +364,8 @@
       protons: protons,
       electrons: createSphereElectrons(protons),
       contactTimer: 0,
-      polarizationX: 0
+      polarizationX: 0,
+      polarizationY: 0
     };
   }
 
@@ -1158,6 +1160,7 @@
     const electrons = rod.electrons;
     const protons = rod.protons;
     let sumLx = 0;
+    let sumLy = 0;
 
     for (let i = 0; i < electrons.length; i++) {
       const e = electrons[i];
@@ -1225,9 +1228,11 @@
       e.lx = clamp(e.lx + e.vx * dt, -20, 76);
       e.ly = clamp(e.ly + e.vy * dt, -10.5, 10.5);
       sumLx += e.lx - 28;
+      sumLy += e.ly;
     }
 
     rod.polarizationX = electrons.length > 0 ? sumLx / (electrons.length * 48) : 0;
+    rod.polarizationY = electrons.length > 0 ? sumLy / (electrons.length * 10.5) : 0;
   }
 
   function updateSphereElectrons(sphere, state, dt) {
@@ -1237,6 +1242,7 @@
     const enclosingCage = getEnclosingCage(sphere.x, sphere.y, state, sphere.id);
 
     let sumLx = 0;
+    let sumLy = 0;
 
     for (let i = 0; i < electrons.length; i++) {
       const e = electrons[i];
@@ -1320,9 +1326,11 @@
         e.vy *= 0.25;
       }
       sumLx += e.lx;
+      sumLy += e.ly;
     }
 
     sphere.polarizationX = electrons.length > 0 ? sumLx / (electrons.length * maxR) : 0;
+    sphere.polarizationY = electrons.length > 0 ? sumLy / (electrons.length * maxR) : 0;
   }
 
   function updateFaradayCage(cage, state, dt) {
@@ -1330,6 +1338,7 @@
     const electrons = cage.electrons;
     const protons = cage.protons;
     let sumLx = 0;
+    let sumLy = 0;
 
     for (let i = 0; i < electrons.length; i++) {
       const e = electrons[i];
@@ -1506,11 +1515,48 @@
     }
   }
 
+  function computeExternalFieldAt(px, py, state, excludeId) {
+    let ex = 0;
+    let ey = 0;
+    for (const rod of state.rods) {
+      if (rod.id === excludeId) continue;
+      const q = getCharge(rod);
+      if (q === 0) continue;
+      const tip = getRodTip(rod);
+      const dx = px - tip.x;
+      const dy = py - tip.y;
+      const d2 = dx * dx + dy * dy + 2600;
+      const d = Math.sqrt(d2);
+      const mag = (q * 1800) / (d2 * d);
+      ex += dx * mag;
+      ey += dy * mag;
+    }
+    for (const c of state.conductors) {
+      if (c.id === excludeId || c.type === 'cage') continue;
+      const q = getCharge(c);
+      if (q === 0) continue;
+      const fp = c.type === 'pithball' ? { x: c.ballX, y: c.ballY } : getConductorFocusPoint(c);
+      const dx = px - fp.x;
+      const dy = py - fp.y;
+      const d2 = dx * dx + dy * dy + 2800;
+      const d = Math.sqrt(d2);
+      const mag = (q * 1500) / (d2 * d);
+      ex += dx * mag;
+      ey += dy * mag;
+    }
+    return { ex, ey };
+  }
+
   function updatePithBall(pb, state, dt) {
     const qPb = getCharge(pb);
     const bx = pb.x + Math.sin(pb.angle) * pb.stringLen;
     const by = pb.pivotY + Math.cos(pb.angle) * pb.stringLen;
     let fx = 0;
+
+    // Local dielectric dipole offset for visual polarization inside the pith ball
+    const field = computeExternalFieldAt(bx, by, state, pb.id);
+    pb.dipoleX = clamp(-field.ex * 38, -5.5, 5.5);
+    pb.dipoleY = clamp(-field.ey * 38, -5.5, 5.5);
 
     // Force from all rods
     for (const rod of state.rods) {
@@ -1524,20 +1570,17 @@
       if (d > 320) continue;
 
       if (qPb !== 0) {
-        // Same sign -> repel (dx > 0 pushes right); Opposite -> attract (dx > 0 pulls left)
         fx += ((qSrc * qPb) * 48000 * (dx / d)) / d2;
       } else {
-        // Neutral pith ball -> induced dipole ALWAYS attracts toward charged rod!
         fx -= ((qSrc * qSrc) * 32000 * (dx / d)) / (d2 * (d / 95));
       }
     }
 
-    // Force from charged spheres / conductors
+    // Force from other conductors & pith balls (Newton's 3rd Law symmetric!)
     for (const other of state.conductors) {
       if (other.id === pb.id || other.type === 'cage') continue;
       if (isSourceShieldedFromOutside(other, state)) continue;
       const qSrc = getCharge(other);
-      if (qSrc === 0) continue;
       const fp = other.type === 'pithball' ? { x: other.ballX, y: other.ballY } : getConductorFocusPoint(other);
       const dx = bx - fp.x;
       const dy = by - fp.y;
@@ -1545,14 +1588,18 @@
       const d = Math.sqrt(d2);
       if (d > 290) continue;
 
-      if (qPb !== 0) {
-        fx += ((qSrc * qSrc ? qSrc * qPb : 0) * 36000 * (dx / d)) / d2;
-      } else {
+      if (qPb !== 0 && qSrc !== 0) {
+        // Mutual Coulomb force (repel like, attract opposite)
+        fx += ((qSrc * qPb) * 36000 * (dx / d)) / d2;
+      } else if (qPb === 0 && qSrc !== 0) {
+        // Neutral pith ball attracted to charged body (action)
         fx -= ((qSrc * qSrc) * 24000 * (dx / d)) / (d2 * (d / 95));
+      } else if (qPb !== 0 && qSrc === 0 && other.type === 'pithball') {
+        // Charged pith ball equally attracted to neutral pith ball (Newton's 3rd Law reaction!)
+        fx -= ((qPb * qPb) * 24000 * (dx / d)) / (d2 * (d / 95));
       }
     }
 
-    // Pendulum swing with damping
     const torque = (fx * 0.22) * Math.cos(pb.angle) - 18 * Math.sin(pb.angle) - 6.5 * pb.angularVel;
     pb.angularVel += torque * dt;
     pb.angle = clamp(pb.angle + pb.angularVel * dt, -0.84, 0.84);
@@ -1581,6 +1628,11 @@
     for (const rod of state.rods) {
       if (rod.isConductor) {
         updateMetalRodElectrons(rod, state, safeDt);
+      } else {
+        // Insulator Rod dielectric polarization (subtle local shift of bound electrons!)
+        const f = computeExternalFieldAt(rod.x + 26, rod.y, state, rod.id);
+        rod.dipoleX = clamp(-f.ex * 36, -5.2, 5.2);
+        rod.dipoleY = clamp(-f.ey * 36, -4.2, 4.2);
       }
     }
 
@@ -1805,6 +1857,7 @@
     setSphereRadius: setSphereRadius,
     getSpherePotential: getSpherePotential,
     setConductorCharge: setConductorCharge,
+    computeExternalFieldAt: computeExternalFieldAt,
     getCharge: getCharge,
     getRodTip: getRodTip,
     getConductorFocusPoint: getConductorFocusPoint,

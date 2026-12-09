@@ -188,8 +188,8 @@
 
   ElectroLab.state = {
     scenario: 'friction',
-    theme: 'light',
-    viewMode: 'micro',
+    theme: 'dark',
+    viewMode: 'micro', // 'micro' | 'dense' | 'macro'
     showFlowArrows: true,
     showFieldHints: true,
     allowContact: false,
