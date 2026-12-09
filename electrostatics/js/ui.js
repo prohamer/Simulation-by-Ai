@@ -294,31 +294,58 @@
     return null;
   }
 
+  function getEffectiveHorizontalRadius(entity, state) {
+    const cage = entity.type === 'cage' ? entity : ElectroLab.physics.getCageEnclosing(entity.id, state);
+    if (cage) return cage.radius;
+    if (entity.type === 'sphere') return entity.radius;
+    if (entity.type === 'electroscope') return 58;
+    if (entity.type === 'pithball') return 42;
+    return 56;
+  }
+
   function resolveConductorOverlap(moved, targetX) {
     const state = ElectroLab.state;
-    let x = clamp(targetX, 90, state.width - 90);
-    for (const other of state.conductors) {
-      if (other.id === moved.id) continue;
-      // Ignore overlap between a Faraday cage and the object it encloses
-      if (moved.type === 'cage' && moved.enclosedId === other.id) continue;
-      if (other.type === 'cage' && other.enclosedId === moved.id) continue;
-      if (moved.type === 'sphere' && other.type === 'sphere') {
-        const minGap = moved.radius + other.radius;
-        const dx = x - other.x;
-        if (Math.abs(dx) < minGap) {
-          x = dx >= 0 ? other.x + minGap : other.x - minGap;
-        }
-      } else {
-        const rA = moved.radius || 58;
-        const rB = other.radius || 58;
-        const minGap = rA + rB + 8;
-        const dx = x - other.x;
-        if (Math.abs(dx) < minGap) {
-          x = dx >= 0 ? other.x + minGap : other.x - minGap;
+    const myCage = moved.type === 'cage' ? moved : ElectroLab.physics.getCageEnclosing(moved.id, state);
+    const rA = getEffectiveHorizontalRadius(moved, state);
+    const minX = rA + 12;
+    const maxX = state.width - rA - 12;
+    let x = clamp(targetX, minX, maxX);
+
+    // Run 2 relaxation passes and respect the side `moved` came from + canvas boundaries!
+    for (let pass = 0; pass < 2; pass++) {
+      for (const other of state.conductors) {
+        if (other.id === moved.id) continue;
+        if (myCage && (other.id === myCage.id || other.id === myCage.enclosedId)) continue;
+        if (other.type === 'cage' && other.enclosedId === moved.id) continue;
+
+        const otherHasCage = other.type === 'cage' || !!ElectroLab.physics.getCageEnclosing(other.id, state);
+        const rB = getEffectiveHorizontalRadius(other, state);
+        const pad = moved.type === 'sphere' && other.type === 'sphere' && !myCage && !otherHasCage ? 0 : 8;
+        const minGap = rA + rB + pad;
+
+        if (Math.abs(x - other.x) < minGap) {
+          const leftSlot = other.x - minGap;
+          const rightSlot = other.x + minGap;
+          const leftFits = leftSlot >= minX;
+          const rightFits = rightSlot <= maxX;
+
+          // Prefer the side `moved` is already on (prevents tunneling through a Faraday Cage!)
+          const preferLeft = moved.x < other.x;
+          if (preferLeft && leftFits) {
+            x = leftSlot;
+          } else if (!preferLeft && rightFits) {
+            x = rightSlot;
+          } else if (leftFits) {
+            x = leftSlot;
+          } else if (rightFits) {
+            x = rightSlot;
+          } else {
+            x = moved.x;
+          }
         }
       }
     }
-    return clamp(x, 90, state.width - 90);
+    return clamp(x, minX, maxX);
   }
 
   function finishDraftWire(px, py) {
@@ -390,8 +417,19 @@
             const cage = ElectroLab.physics.createFaradayCageForTarget(target);
             if (cage) {
               state.conductors.push(cage);
+              // Gently push any neighboring conductors outside the new Faraday cage's outer wall!
+              for (const other of state.conductors) {
+                if (other.id === cage.id || other.id === target.id || other.type === 'cage') continue;
+                const rOther = getEffectiveHorizontalRadius(other, state);
+                const minGap = cage.radius + rOther + 10;
+                const dx = other.x - cage.x;
+                if (Math.abs(dx) < minGap) {
+                  other.x = clamp(dx >= 0 ? cage.x + minGap : cage.x - minGap, rOther + 12, state.width - rOther - 12);
+                }
+              }
               state.selectedId = cage.id;
               state.guide.done.add = true;
+              pushHistory();
             }
           }
           state.cagePlaceMode = false;
@@ -531,6 +569,7 @@
               state.width - rod.width * 0.5 - 8
             );
             rod.y = clamp(pos.y - state.dragTarget.offsetY, 64, state.benchY - 38);
+            ElectroLab.physics.enforceNonContactBarrier(state);
             ElectroLab.physics.handleFrictionRub(dx, dy, rod);
           }
         } else if (state.dragTarget.kind === 'conductor') {

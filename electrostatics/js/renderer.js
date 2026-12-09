@@ -542,6 +542,10 @@
       const now = performance.now() * 0.006;
       const rShell = radius - 8;
       const nP = 80;
+      const polX = cage.polarizationX || 0;
+      const polY = cage.polarizationY || 0;
+      const polMag = Math.hypot(polX, polY);
+      const polAng = Math.atan2(polY, polX);
       for (let i = 0; i < nP; i++) {
         const a = (i / nP) * Math.PI * 2;
         const j = Math.sin(now * 2 + i * 1.9) * 0.6;
@@ -550,21 +554,24 @@
       const nE = Math.max(16, Math.min(130, nP - q * 5));
       for (let i = 0; i < nE; i++) {
         let a = (i / nE) * Math.PI * 2;
-        // Shift angular density toward polarized side
-        a += -Math.sin(a) * cage.polarizationX * 0.65 + Math.sin(now * 3.2 + i * 2.7) * 0.04;
+        // Shift angular density smoothly in 2D toward polAng!
+        a -= Math.sin(a - polAng) * polMag * 0.65 + Math.sin(now * 3.2 + i * 2.7) * 0.04;
         drawTinyParticle(ctx, x + Math.cos(a) * (rShell - 2), y + Math.sin(a) * (rShell - 2), -1, 1.9, theme);
       }
     } else {
-      const pol = cage.polarizationX;
+      const polX = cage.polarizationX || 0;
+      const polY = cage.polarizationY || 0;
+      const polMag = Math.hypot(polX, polY);
+      const polAng = Math.atan2(polY, polX);
       const rShell = radius - 8;
-      if (q === 0 && Math.abs(pol) > 0.1) {
-        const count = Math.min(5, Math.max(2, Math.round(Math.abs(pol) * 10)));
-        const leftSign = pol < 0 ? -1 : 1;
-        const rightSign = -leftSign;
+      if (q === 0 && polMag > 0.1) {
+        const count = Math.min(5, Math.max(2, Math.round(polMag * 10)));
         for (let i = 0; i < count; i++) {
-          const ang = (i - (count - 1) * 0.5) * 0.34;
-          drawChargeDot(ctx, x - Math.cos(ang) * rShell, y + Math.sin(ang) * rShell, leftSign, 7, theme, leftSign < 0);
-          drawChargeDot(ctx, x + Math.cos(ang) * rShell, y + Math.sin(ang) * rShell, rightSign, 7, theme, rightSign < 0);
+          const dAng = (i - (count - 1) * 0.5) * 0.34;
+          const negAng = polAng + dAng;
+          const posAng = polAng + Math.PI + dAng;
+          drawChargeDot(ctx, x + Math.cos(negAng) * rShell, y + Math.sin(negAng) * rShell, -1, 7, theme, true);
+          drawChargeDot(ctx, x + Math.cos(posAng) * rShell, y + Math.sin(posAng) * rShell, 1, 7, theme, false);
         }
       } else if (q !== 0) {
         const sign = q > 0 ? 1 : -1;
@@ -1237,21 +1244,33 @@
     ctx.lineTo(pb.ballX, pb.ballY);
     ctx.stroke();
 
-    // Suspended pith ball body — ALWAYS neutral high-contrast fill so red/cyan charges NEVER blend in!
+    // Suspended pith ball body — crisp 3D shaded WHITE sphere (classic pith/styrofoam ball!)
+    const ballGrad = ctx.createRadialGradient(
+      pb.ballX - pb.radius * 0.34,
+      pb.ballY - pb.radius * 0.34,
+      pb.radius * 0.1,
+      pb.ballX,
+      pb.ballY,
+      pb.radius
+    );
+    ballGrad.addColorStop(0, '#ffffff');
+    ballGrad.addColorStop(0.62, '#f1f5f9');
+    ballGrad.addColorStop(1, '#cbd5e1');
+
     ctx.beginPath();
     ctx.arc(pb.ballX, pb.ballY, pb.radius, 0, Math.PI * 2);
-    ctx.fillStyle = state.theme === 'dark' ? '#273449' : '#f1f5f9';
+    ctx.fillStyle = ballGrad;
     if (!pb.showCharge) {
-      ctx.strokeStyle = isSelected ? theme.sphereSelected : theme.sphereStroke;
+      ctx.strokeStyle = isSelected ? theme.sphereSelected : '#94a3b8';
     } else if (q > 0) {
-      ctx.strokeStyle = theme.protonFill;
+      ctx.strokeStyle = '#ef4444';
     } else if (q < 0) {
-      ctx.strokeStyle = theme.electronFill;
+      ctx.strokeStyle = '#2563eb';
     } else {
-      ctx.strokeStyle = theme.sphereStroke;
+      ctx.strokeStyle = '#94a3b8';
     }
     ctx.fill();
-    ctx.lineWidth = isSelected ? 2.8 : 2.2;
+    ctx.lineWidth = isSelected ? 2.8 : 2.1;
     ctx.stroke();
 
     if (isSelected) {
@@ -1264,12 +1283,13 @@
       ctx.setLineDash([]);
     }
 
-    // Center symbol ('?' when hidden; colored '+' / '−' / '0' or dense dielectric dipoles when revealed)
+    // Center symbol ('?' when hidden; high-contrast on white sphere!)
+    const whiteBallTheme = { protonFill: '#dc2626', electronFill: '#2563eb' };
     ctx.font = '700 16px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (!pb.showCharge) {
-      ctx.fillStyle = theme.labelText;
+      ctx.fillStyle = '#0f172a';
       ctx.fillText('?', pb.ballX, pb.ballY + 1);
     } else if (state.viewMode === 'dense') {
       const now = performance.now() * 0.006;
@@ -1279,7 +1299,7 @@
       for (let i = 0; i < nP; i++) {
         const a = i * 2.39996;
         const r = Math.sqrt((i + 0.5) / nP) * (pb.radius - 4);
-        drawTinyParticle(ctx, pb.ballX + Math.cos(a) * r, pb.ballY + Math.sin(a) * r, 1, 1.9, theme);
+        drawTinyParticle(ctx, pb.ballX + Math.cos(a) * r, pb.ballY + Math.sin(a) * r, 1, 1.9, whiteBallTheme);
       }
       const nE = Math.max(4, Math.min(28, nP - q * 3));
       for (let i = 0; i < nE; i++) {
@@ -1291,14 +1311,14 @@
           pb.ballY + Math.sin(a) * r + dy * 0.65 + Math.cos(now * 2.8 + i) * 0.9,
           -1,
           1.8,
-          theme
+          whiteBallTheme
         );
       }
     } else if (q > 0) {
-      ctx.fillStyle = theme.protonFill;
+      ctx.fillStyle = '#dc2626';
       ctx.fillText('+', pb.ballX, pb.ballY + 0.5);
     } else if (q < 0) {
-      ctx.fillStyle = theme.electronFill;
+      ctx.fillStyle = '#2563eb';
       ctx.fillText('−', pb.ballX, pb.ballY + 0.5);
     } else {
       const dx = pb.dipoleX || 0;
@@ -1306,10 +1326,10 @@
       const dMag = Math.hypot(dx, dy);
       if (dMag > 0.8) {
         const ang = Math.atan2(dy, dx);
-        drawTinyParticle(ctx, pb.ballX + Math.cos(ang) * 6, pb.ballY + Math.sin(ang) * 6, -1, 3.6, theme);
-        drawTinyParticle(ctx, pb.ballX - Math.cos(ang) * 6, pb.ballY - Math.sin(ang) * 6, 1, 3.6, theme);
+        drawTinyParticle(ctx, pb.ballX + Math.cos(ang) * 6, pb.ballY + Math.sin(ang) * 6, -1, 3.6, whiteBallTheme);
+        drawTinyParticle(ctx, pb.ballX - Math.cos(ang) * 6, pb.ballY - Math.sin(ang) * 6, 1, 3.6, whiteBallTheme);
       } else {
-        ctx.fillStyle = theme.labelText;
+        ctx.fillStyle = '#0f172a';
         ctx.fillText('0', pb.ballX, pb.ballY + 0.5);
       }
     }

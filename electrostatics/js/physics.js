@@ -415,6 +415,7 @@
       electrons: createCageElectrons(protons),
       contactTimer: 0,
       polarizationX: 0,
+      polarizationY: 0,
       isShielding: true
     };
   }
@@ -530,12 +531,53 @@
     };
   }
 
+  /**
+   * Return 3 distributed charge nodes along a rod's charged body (left, mid, right).
+   * For insulator rods, each node uses its ACTUAL local charge (so local grounding reduces field only at that end!).
+   * For metal rods, total charge is distributed smoothly along the body (shifted by polarizationX).
+   */
+  function getRodChargeSamples(rod) {
+    const qTotal = getCharge(rod);
+    if (qTotal === 0) return [];
+
+    if (!rod.isConductor) {
+      // 3 local zones across the 6 columns: cols 0-1 (lx ~ -6), cols 2-3 (lx ~ +27), cols 4-5 (lx ~ +60)
+      const zoneQ = [0, 0, 0];
+      for (const p of rod.protons) {
+        zoneQ[Math.min(2, Math.floor(p.col / 2))] += 1;
+      }
+      for (const e of rod.electrons) {
+        const z = e.lx < 11 ? 0 : e.lx < 44 ? 1 : 2;
+        zoneQ[z] -= 1;
+      }
+      const lxList = [-6, 27, 60];
+      const out = [];
+      for (let z = 0; z < 3; z++) {
+        if (zoneQ[z] !== 0) {
+          out.push({ x: rod.x + lxList[z], y: rod.y, q: zoneQ[z] });
+        }
+      }
+      return out.length > 0 ? out : [{ x: rod.x + 27, y: rod.y, q: qTotal }];
+    }
+
+    // Metal conductor rod: 3 evenly spaced nodes sharing total charge
+    const qEach = qTotal / 3;
+    return [
+      { x: rod.x - 6, y: rod.y, q: qEach },
+      { x: rod.x + 27, y: rod.y, q: qEach },
+      { x: rod.x + 60, y: rod.y, q: qEach }
+    ];
+  }
+
   function getConductorFocusPoint(c) {
     if (c.type === 'electroscope') {
       return { x: c.x, y: c.y + c.knobOffsetY, radius: c.knobRadius };
     }
+    if (c.type === 'pithball') {
+      return { x: c.ballX != null ? c.ballX : c.x, y: c.ballY != null ? c.ballY : c.y, radius: c.radius };
+    }
     if (c.type === 'rod') {
-      return { x: c.x + 26, y: c.y, radius: 34 };
+      return { x: c.x + 27, y: c.y, radius: 34 };
     }
     return { x: c.x, y: c.y, radius: c.radius };
   }
@@ -679,16 +721,16 @@
     const enclosingCage = getEnclosingCage(px, py, state, null);
     let pot = 0;
 
-    // Sum potential from all rods (excluding any rod inside excludeSet)
+    // Sum potential from all rods using distributed body nodes (excluding any rod inside excludeSet)
     for (const rod of state.rods) {
       if (excludeSet && excludeSet.has(rod.id)) continue;
-      const q = getCharge(rod);
-      if (q === 0) continue;
-      const tip = getRodTip(rod);
-      if (enclosingCage && dist(tip.x, tip.y, enclosingCage.x, enclosingCage.y) >= enclosingCage.innerRadius) {
-        continue;
+      const samples = getRodChargeSamples(rod);
+      for (const s of samples) {
+        if (enclosingCage && dist(s.x, s.y, enclosingCage.x, enclosingCage.y) >= enclosingCage.innerRadius) {
+          continue;
+        }
+        pot += s.q * 0.85 * inductionFactor(dist(px, py, s.x, s.y));
       }
-      pot += q * 0.85 * inductionFactor(dist(px, py, tip.x, tip.y));
     }
 
     if (state.cloth.active && state.cloth.charge !== 0) {
@@ -1084,6 +1126,9 @@
           if (eFromBtoA) {
             if (removeElectronFromEntity(b, midX, midY)) {
               addElectronToEntity(a, midX, midY);
+              if (touching && (a.type === 'rod' || b.type === 'rod')) {
+                state.guide.hadContactTransfer = true;
+              }
               if (wire) {
                 spawnFlowParticle(pB.x, pB.y, pA.x, pA.y, wire.id, wire.from.id !== b.id);
               } else {
@@ -1096,6 +1141,9 @@
           } else {
             if (removeElectronFromEntity(a, midX, midY)) {
               addElectronToEntity(b, midX, midY);
+              if (touching && (a.type === 'rod' || b.type === 'rod')) {
+                state.guide.hadContactTransfer = true;
+              }
               if (wire) {
                 spawnFlowParticle(pA.x, pA.y, pB.x, pB.y, wire.id, wire.from.id !== a.id);
               } else {
@@ -1169,23 +1217,24 @@
       const wx = rod.x + e.lx;
       const wy = rod.y + e.ly;
 
-      // External forces from OTHER rods
+      // External forces from OTHER rods (distributed nodes)
       for (const otherRod of state.rods) {
         if (otherRod.id === rod.id) continue;
-        const q = getCharge(otherRod);
-        if (q === 0) continue;
-        const tip = getRodTip(otherRod);
-        const dx = tip.x - wx;
-        const dy = tip.y - wy;
-        const d2 = dx * dx + dy * dy + 2400;
-        const d = Math.sqrt(d2);
-        const fMag = (q * 1100000) / (d2 * d);
-        fx += dx * fMag;
-        fy += dy * fMag;
+        const samples = getRodChargeSamples(otherRod);
+        for (const s of samples) {
+          const dx = s.x - wx;
+          const dy = s.y - wy;
+          const d2 = dx * dx + dy * dy + 2400;
+          const d = Math.sqrt(d2);
+          const fMag = (s.q * 1100000) / (d2 * d);
+          fx += dx * fMag;
+          fy += dy * fMag;
+        }
       }
 
-      // External forces from charged conductors
+      // External forces from charged conductors (respecting grounded Faraday cages!)
       for (const other of state.conductors) {
+        if (isSourceShieldedFromOutside(other, state)) continue;
         const q = getCharge(other);
         if (q === 0) continue;
         const fp = getConductorFocusPoint(other);
@@ -1252,18 +1301,19 @@
       const wy = sphere.y + e.ly;
 
       for (const rod of state.rods) {
-        if (rod.charge === 0) continue;
-        const tip = getRodTip(rod);
-        if (enclosingCage && dist(tip.x, tip.y, enclosingCage.x, enclosingCage.y) >= enclosingCage.innerRadius) {
-          continue;
+        const samples = getRodChargeSamples(rod);
+        for (const s of samples) {
+          if (enclosingCage && dist(s.x, s.y, enclosingCage.x, enclosingCage.y) >= enclosingCage.innerRadius) {
+            continue;
+          }
+          const dx = s.x - wx;
+          const dy = s.y - wy;
+          const d2 = dx * dx + dy * dy + 2400;
+          const d = Math.sqrt(d2);
+          const fMag = (s.q * 1150000) / (d2 * d);
+          fx += dx * fMag;
+          fy += dy * fMag;
         }
-        const dx = tip.x - wx;
-        const dy = tip.y - wy;
-        const d2 = dx * dx + dy * dy + 2400;
-        const d = Math.sqrt(d2);
-        const fMag = (rod.charge * 1150000) / (d2 * d);
-        fx += dx * fMag;
-        fy += dy * fMag;
       }
 
       for (const other of state.conductors) {
@@ -1348,19 +1398,21 @@
       const wy = cage.y + e.ly;
 
       for (const rod of state.rods) {
-        if (rod.charge === 0) continue;
-        const tip = getRodTip(rod);
-        const dx = tip.x - wx;
-        const dy = tip.y - wy;
-        const d2 = dx * dx + dy * dy + 2800;
-        const d = Math.sqrt(d2);
-        const fMag = (rod.charge * 1350000) / (d2 * d);
-        fx += dx * fMag;
-        fy += dy * fMag;
+        const samples = getRodChargeSamples(rod);
+        for (const s of samples) {
+          const dx = s.x - wx;
+          const dy = s.y - wy;
+          const d2 = dx * dx + dy * dy + 2800;
+          const d = Math.sqrt(d2);
+          const fMag = (s.q * 1350000) / (d2 * d);
+          fx += dx * fMag;
+          fy += dy * fMag;
+        }
       }
 
       for (const other of state.conductors) {
         if (other.id === cage.id) continue;
+        if (isSourceShieldedFromOutside(other, state)) continue;
         const qOther = getCharge(other);
         if (qOther === 0) continue;
         const fp = getConductorFocusPoint(other);
@@ -1405,9 +1457,11 @@
       e.lx = (e.lx / r) * rShell;
       e.ly = (e.ly / r) * rShell;
       sumLx += e.lx;
+      sumLy += e.ly;
     }
 
     cage.polarizationX = electrons.length > 0 ? sumLx / (electrons.length * rShell) : 0;
+    cage.polarizationY = electrons.length > 0 ? sumLy / (electrons.length * rShell) : 0;
     cage.isShielding = true;
   }
 
@@ -1419,14 +1473,15 @@
 
     let upPull = 0;
     for (const rod of state.rods) {
-      if (rod.charge === 0) continue;
-      const tip = getRodTip(rod);
-      if (enclosingCage && dist(tip.x, tip.y, enclosingCage.x, enclosingCage.y) >= enclosingCage.innerRadius) {
-        continue;
+      const samples = getRodChargeSamples(rod);
+      for (const s of samples) {
+        if (enclosingCage && dist(s.x, s.y, enclosingCage.x, enclosingCage.y) >= enclosingCage.innerRadius) {
+          continue;
+        }
+        const dKnob = dist(s.x, s.y, knobX, knobY);
+        const dLeaf = dist(s.x, s.y, knobX, leafY);
+        upPull += s.q * (inductionFactor(dKnob) * 1.15 - inductionFactor(dLeaf) * 0.45);
       }
-      const dKnob = dist(tip.x, tip.y, knobX, knobY);
-      const dLeaf = dist(tip.x, tip.y, knobX, leafY);
-      upPull += rod.charge * (inductionFactor(dKnob) * 1.15 - inductionFactor(dLeaf) * 0.45);
     }
 
     if (state.cloth.active && state.cloth.charge !== 0) {
@@ -1484,33 +1539,85 @@
     scope.leafAngle = clamp(scope.leafAngle + scope.leafAngularVel * dt, 0, (60 * Math.PI) / 180);
   }
 
+  /**
+   * Solid external hardware collision for Faraday Cages (NEVER allow rods to penetrate inside the mesh wall!)
+   * AND non-contact barrier for other conductors when allowContact is false.
+   */
+  function pushRodOutsideCircle(rod, cx, cy, minGap, state) {
+    const hw = rod.width * 0.5;
+    const hh = rod.height * 0.5;
+    const minX = hw + 6;
+    const maxX = state.width - hw - 6;
+    const minY = 60;
+    const maxY = state.benchY - 34;
+
+    const closestX = clamp(cx, rod.x - hw, rod.x + hw);
+    const closestY = clamp(cy, rod.y - hh, rod.y + hh);
+    const d = Math.hypot(closestX - cx, closestY - cy);
+    if (d >= minGap) return;
+
+    // Generate guaranteed non-overlapping candidate positions outside the circle
+    const candidates = [];
+
+    // 1. Radial push from circle center -> rod center (skipping downward push if it hits bench)
+    const rdx = rod.x - cx;
+    const rdy = rod.y - cy;
+    const rd = Math.hypot(rdx, rdy);
+    if (rd > 1) {
+      const ux = rdx / rd;
+      const uy = rdy / rd;
+      // Approximate required center distance along (ux, uy) for rectangle vs circle
+      const projHalf = Math.abs(ux) * hw + Math.abs(uy) * hh;
+      const reqDist = minGap + projHalf + 1;
+      candidates.push({ x: cx + ux * reqDist, y: cy + uy * reqDist });
+    }
+
+    // 2. Axis-aligned escapes: directly LEFT, RIGHT, or ABOVE the circle
+    candidates.push({ x: cx - minGap - hw - 1, y: rod.y });
+    candidates.push({ x: cx + minGap + hw + 1, y: rod.y });
+    candidates.push({ x: rod.x, y: cy - minGap - hh - 1 });
+    candidates.push({ x: cx - minGap - hw - 1, y: cy - minGap * 0.5 });
+    candidates.push({ x: cx + minGap + hw + 1, y: cy - minGap * 0.5 });
+
+    // Pick the closest candidate that lies cleanly within canvas bounds AND does NOT intersect the circle
+    let best = null;
+    let bestCost = Infinity;
+    for (const cand of candidates) {
+      const tx = clamp(cand.x, minX, maxX);
+      const ty = clamp(cand.y, minY, maxY);
+      const cX = clamp(cx, tx - hw, tx + hw);
+      const cY = clamp(cy, ty - hh, ty + hh);
+      const cd = Math.hypot(cX - cx, cY - cy);
+      if (cd >= minGap - 0.5) {
+        const cost = Math.hypot(tx - rod.x, ty - rod.y);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = { x: tx, y: ty };
+        }
+      }
+    }
+
+    if (best) {
+      rod.x = best.x;
+      rod.y = best.y;
+    } else {
+      // Fallback: park cleanly above-left
+      rod.x = minX;
+      rod.y = minY;
+    }
+  }
+
   function enforceNonContactBarrier(state) {
-    if (state.allowContact) return;
     for (const rod of state.rods) {
       for (const c of state.conductors) {
         if (c.type === 'pithball') continue;
+        const isCage = c.type === 'cage';
+        if (!isCage && state.allowContact) continue;
+
         const fp = getConductorFocusPoint(c);
-        const minGap = fp.radius + 14;
-        const rodRight = rod.x + rod.width * 0.5;
-        const rodLeft = rod.x - rod.width * 0.5;
-        const rodTop = rod.y - rod.height * 0.5;
-        const rodBottom = rod.y + rod.height * 0.5;
-
-        const closestX = clamp(fp.x, rodLeft, rodRight);
-        const closestY = clamp(fp.y, rodTop, rodBottom);
-        const dx = closestX - fp.x;
-        const dy = closestY - fp.y;
-        const d = Math.hypot(dx, dy);
-
-        if (d < minGap) {
-          if (d > 0.001) {
-            const push = minGap - d;
-            rod.x += (dx / d) * push;
-            rod.y += (dy / d) * push;
-          } else {
-            rod.x -= minGap;
-          }
-        }
+        // Cage with allowContact ON stops right at outer mesh surface (allowing outer contact conduction without entering!)
+        const minGap = isCage && state.allowContact ? fp.radius + 1 : fp.radius + 14;
+        pushRodOutsideCircle(rod, fp.x, fp.y, minGap, state);
       }
     }
   }
@@ -1520,22 +1627,23 @@
     let ey = 0;
     for (const rod of state.rods) {
       if (rod.id === excludeId) continue;
-      const q = getCharge(rod);
-      if (q === 0) continue;
-      const tip = getRodTip(rod);
-      const dx = px - tip.x;
-      const dy = py - tip.y;
-      const d2 = dx * dx + dy * dy + 2600;
-      const d = Math.sqrt(d2);
-      const mag = (q * 1800) / (d2 * d);
-      ex += dx * mag;
-      ey += dy * mag;
+      const samples = getRodChargeSamples(rod);
+      for (const s of samples) {
+        const dx = px - s.x;
+        const dy = py - s.y;
+        const d2 = dx * dx + dy * dy + 2600;
+        const d = Math.sqrt(d2);
+        const mag = (s.q * 1800) / (d2 * d);
+        ex += dx * mag;
+        ey += dy * mag;
+      }
     }
     for (const c of state.conductors) {
       if (c.id === excludeId || c.type === 'cage') continue;
+      if (isSourceShieldedFromOutside(c, state)) continue;
       const q = getCharge(c);
       if (q === 0) continue;
-      const fp = c.type === 'pithball' ? { x: c.ballX, y: c.ballY } : getConductorFocusPoint(c);
+      const fp = getConductorFocusPoint(c);
       const dx = px - fp.x;
       const dy = py - fp.y;
       const d2 = dx * dx + dy * dy + 2800;
@@ -1547,65 +1655,190 @@
     return { ex, ey };
   }
 
+  function setPithBallCharge(pb, newQ) {
+    const q = clamp(Math.round(newQ), -6, 6);
+    const targetE = clamp(pb.protons.length - q, 0, 14);
+    pb.electrons = [];
+    for (let i = 0; i < targetE; i++) pb.electrons.push({ lx: 0, ly: 0 });
+  }
+
   function updatePithBall(pb, state, dt) {
     const qPb = getCharge(pb);
     const bx = pb.x + Math.sin(pb.angle) * pb.stringLen;
     const by = pb.pivotY + Math.cos(pb.angle) * pb.stringLen;
     let fx = 0;
+    let fy = 0;
+
+    if (pb.contactCooldown > 0) pb.contactCooldown = Math.max(0, pb.contactCooldown - dt);
 
     // Local dielectric dipole offset for visual polarization inside the pith ball
     const field = computeExternalFieldAt(bx, by, state, pb.id);
     pb.dipoleX = clamp(-field.ex * 38, -5.5, 5.5);
     pb.dipoleY = clamp(-field.ey * 38, -5.5, 5.5);
 
-    // Force from all rods
+    // 1. 2D Electrostatic Force (Fx, Fy) from all rods using DISTRIBUTED body charge nodes!
     for (const rod of state.rods) {
-      const qSrc = getCharge(rod);
-      if (qSrc === 0) continue;
-      const tip = getRodTip(rod);
-      const dx = bx - tip.x;
-      const dy = by - tip.y;
-      const d2 = dx * dx + dy * dy + 2200;
-      const d = Math.sqrt(d2);
-      if (d > 320) continue;
+      const qRodTotal = getCharge(rod);
+      if (qRodTotal === 0) continue;
+      const samples = getRodChargeSamples(rod);
+      for (const s of samples) {
+        const dx = bx - s.x;
+        const dy = by - s.y;
+        const d2 = dx * dx + dy * dy + 2000;
+        const d = Math.sqrt(d2);
+        if (d > 340) continue;
 
-      if (qPb !== 0) {
-        fx += ((qSrc * qPb) * 48000 * (dx / d)) / d2;
-      } else {
-        fx -= ((qSrc * qSrc) * 32000 * (dx / d)) / (d2 * (d / 95));
+        if (qPb !== 0) {
+          const fMag = ((s.q * qPb) * 52000) / (d2 * d);
+          fx += dx * fMag;
+          fy += dy * fMag;
+        } else {
+          // Neutral pith ball attracted toward charged rod node (preserves Q^2 scaling across 3 nodes!)
+          const fMag = -((s.q * qRodTotal) * 34000) / (d2 * d * (d / 95));
+          fx += dx * fMag;
+          fy += dy * fMag;
+        }
       }
     }
 
-    // Force from other conductors & pith balls (Newton's 3rd Law symmetric!)
+    // 2. 2D Electrostatic Force (Fx, Fy) from other conductors & pith balls (Newton's 3rd Law symmetric!)
     for (const other of state.conductors) {
       if (other.id === pb.id || other.type === 'cage') continue;
       if (isSourceShieldedFromOutside(other, state)) continue;
       const qSrc = getCharge(other);
-      const fp = other.type === 'pithball' ? { x: other.ballX, y: other.ballY } : getConductorFocusPoint(other);
+      const fp = getConductorFocusPoint(other);
       const dx = bx - fp.x;
       const dy = by - fp.y;
-      const d2 = dx * dx + dy * dy + 2400;
+      const d2 = dx * dx + dy * dy + 2200;
       const d = Math.sqrt(d2);
-      if (d > 290) continue;
+      if (d > 310) continue;
 
       if (qPb !== 0 && qSrc !== 0) {
-        // Mutual Coulomb force (repel like, attract opposite)
-        fx += ((qSrc * qPb) * 36000 * (dx / d)) / d2;
+        const fMag = ((qSrc * qPb) * 34000) / (d2 * d);
+        fx += dx * fMag;
+        fy += dy * fMag;
       } else if (qPb === 0 && qSrc !== 0) {
-        // Neutral pith ball attracted to charged body (action)
-        fx -= ((qSrc * qSrc) * 24000 * (dx / d)) / (d2 * (d / 95));
+        const fMag = -((qSrc * qSrc) * 24000) / (d2 * d * (d / 95));
+        fx += dx * fMag;
+        fy += dy * fMag;
       } else if (qPb !== 0 && qSrc === 0 && other.type === 'pithball') {
-        // Charged pith ball equally attracted to neutral pith ball (Newton's 3rd Law reaction!)
-        fx -= ((qPb * qPb) * 24000 * (dx / d)) / (d2 * (d / 95));
+        const fMag = -((qPb * qPb) * 24000) / (d2 * d * (d / 95));
+        fx += dx * fMag;
+        fy += dy * fMag;
       }
     }
 
-    const torque = (fx * 0.22) * Math.cos(pb.angle) - 18 * Math.sin(pb.angle) - 6.5 * pb.angularVel;
+    // Exact 2D Lagrangian pendulum torque: tau = (Fx cosθ - Fy sinθ) - mg sinθ - damping
+    // (+y is downward; +θ swings ball RIGHT -> upward attraction Fy < 0 lifts ball; downward repulsion Fy > 0 pushes down!)
+    const torque =
+      (fx * Math.cos(pb.angle) - fy * Math.sin(pb.angle)) * 0.22 -
+      18 * Math.sin(pb.angle) -
+      6.5 * pb.angularVel;
     pb.angularVel += torque * dt;
-    pb.angle = clamp(pb.angle + pb.angularVel * dt, -0.84, 0.84);
+    pb.angle = clamp(pb.angle + pb.angularVel * dt, -1.05, 1.05);
     pb.ballX = pb.x + Math.sin(pb.angle) * pb.stringLen;
     pb.ballY = pb.pivotY + Math.cos(pb.angle) * pb.stringLen;
     pb.y = pb.ballY;
+  }
+
+  /**
+   * Solid collision prevention & contact charge neutralization/sharing between colliding pith balls
+   * (and between a touching charged rod and a pith ball when allowContact is ON!)
+   */
+  function resolvePithBallCollisions(state) {
+    const piths = state.conductors.filter((c) => c.type === 'pithball');
+
+    // 1. Pith-ball vs Pith-ball collision & contact charge sharing
+    for (let i = 0; i < piths.length; i++) {
+      for (let j = i + 1; j < piths.length; j++) {
+        const a = piths[i];
+        const b = piths[j];
+        const dx = b.ballX - a.ballX;
+        const dy = b.ballY - a.ballY;
+        const d = Math.hypot(dx, dy);
+        const minDist = a.radius + b.radius + 1;
+
+        if (d < minDist) {
+          // Push both pendulums apart cleanly so solid balls NEVER overlap
+          const overlap = minDist - d;
+          const dir = dx >= 0 ? 1 : -1;
+          const dAng = (overlap * 0.55) / a.stringLen;
+          a.angle = clamp(a.angle - dir * dAng, -1.05, 1.05);
+          b.angle = clamp(b.angle + dir * dAng, -1.05, 1.05);
+          a.angularVel *= -0.25;
+          b.angularVel *= -0.25;
+          a.ballX = a.x + Math.sin(a.angle) * a.stringLen;
+          a.ballY = a.pivotY + Math.cos(a.angle) * a.stringLen;
+          b.ballX = b.x + Math.sin(b.angle) * b.stringLen;
+          b.ballY = b.pivotY + Math.cos(b.angle) * b.stringLen;
+
+          // Contact charge neutralization / sharing when allowContact is enabled
+          if (state.allowContact && !a.contactCooldown && !b.contactCooldown) {
+            const qA = getCharge(a);
+            const qB = getCharge(b);
+            if (qA !== qB) {
+              const total = qA + qB;
+              const newA = Math.trunc(total / 2);
+              const newB = total - newA;
+              setPithBallCharge(a, newA);
+              setPithBallCharge(b, newB);
+              a.contactCooldown = 0.55;
+              b.contactCooldown = 0.55;
+              spawnSparks((a.ballX + b.ballX) * 0.5, (a.ballY + b.ballY) * 0.5, 5);
+              if (qA > newA) {
+                spawnFlowParticle(b.ballX, b.ballY, a.ballX, a.ballY);
+              } else {
+                spawnFlowParticle(a.ballX, a.ballY, b.ballX, b.ballY);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Rod vs Pith-ball contact charging (classic "先吸後斥"!) when allowContact is enabled
+    if (state.allowContact) {
+      for (const pb of piths) {
+        if (pb.contactCooldown > 0) continue;
+        for (const rod of state.rods) {
+          if (!isRodTouchingConductor(rod, pb)) continue;
+          const qPb = getCharge(pb);
+          const qRod = getCharge(rod);
+          if (qRod === 0 && qPb === 0) continue;
+          const targetPb = clamp(Math.round((qRod + qPb) * 0.35), -4, 4);
+          if (targetPb !== qPb) {
+            const delta = targetPb - qPb; // >0: electrons move pb -> rod
+            setPithBallCharge(pb, targetPb);
+            applyRodChargeDistribution(rod, qRod - delta);
+            pb.contactCooldown = 0.65;
+            spawnSparks(pb.ballX, pb.ballY, 4);
+            if (delta > 0) spawnFlowParticle(pb.ballX, pb.ballY, rod.x + 27, rod.y);
+            else spawnFlowParticle(rod.x + 27, rod.y, pb.ballX, pb.ballY);
+          }
+        }
+      }
+    }
+
+    // 3. Pith-ball vs Faraday Cage outer wall hard collision (cannot swing inside the cage!)
+    const cages = state.conductors.filter((c) => c.type === 'cage');
+    for (const pb of piths) {
+      for (const cage of cages) {
+        if (cage.enclosedId === pb.id) continue;
+        const dx = pb.ballX - cage.x;
+        const dy = pb.ballY - cage.y;
+        const d = Math.hypot(dx, dy);
+        const minDist = cage.radius + pb.radius + 2;
+        if (d < minDist) {
+          const dir = dx >= 0 ? 1 : -1;
+          const dAng = ((minDist - d) * 1.05) / pb.stringLen;
+          pb.angle = clamp(pb.angle + dir * dAng, -1.05, 1.05);
+          pb.angularVel *= -0.2;
+          pb.ballX = pb.x + Math.sin(pb.angle) * pb.stringLen;
+          pb.ballY = pb.pivotY + Math.cos(pb.angle) * pb.stringLen;
+          pb.y = pb.ballY;
+        }
+      }
+    }
   }
 
   function stepPhysics(dt) {
@@ -1647,6 +1880,8 @@
         updatePithBall(c, state, safeDt);
       }
     }
+
+    resolvePithBallCollisions(state);
 
     for (let i = state.flowParticles.length - 1; i >= 0; i--) {
       const p = state.flowParticles[i];
@@ -1858,6 +2093,7 @@
     getSpherePotential: getSpherePotential,
     setConductorCharge: setConductorCharge,
     computeExternalFieldAt: computeExternalFieldAt,
+    enforceNonContactBarrier: enforceNonContactBarrier,
     getCharge: getCharge,
     getRodTip: getRodTip,
     getConductorFocusPoint: getConductorFocusPoint,
