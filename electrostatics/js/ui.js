@@ -24,7 +24,8 @@
       conductors: st.conductors,
       wires: st.wires,
       selectedId: st.selectedId,
-      selectedWireId: st.selectedWireId
+      selectedWireId: st.selectedWireId,
+      labels: [st.rodLabelIndex, st.sphereLabelIndex, st.scopeLabelIndex, st.cageLabelIndex, st.pithLabelIndex]
     });
   }
 
@@ -58,6 +59,10 @@
   function applySnapshot(snapStr) {
     const data = JSON.parse(snapStr);
     const st = ElectroLab.state;
+    if (data.scenario) st.scenario = data.scenario;
+    if (Array.isArray(data.labels)) {
+      [st.rodLabelIndex, st.sphereLabelIndex, st.scopeLabelIndex, st.cageLabelIndex, st.pithLabelIndex] = data.labels;
+    }
     st.allowContact = data.allowContact;
     st.frictionPair = data.frictionPair;
     st.rods = data.rods;
@@ -69,18 +74,36 @@
     st.selectedWireId = data.selectedWireId;
     st.flowParticles = [];
     st.contactIndicators = [];
-    if (els.chkAllowContact) els.chkAllowContact.checked = st.allowContact;
+    st.dragTarget = null;
+    st.draftWire = null;
+    if (els.chkAllowContact && !els.chkAllowContact.disabled) els.chkAllowContact.checked = st.allowContact;
     updateUndoRedoButtons();
     syncAllUI();
   }
 
+  function isPredictionLocked() {
+    return !!(ElectroLab.tasks && ElectroLab.tasks.isPredictionLocked && ElectroLab.tasks.isPredictionLocked());
+  }
+
+  // While a task step asks students to PREDICT a charge, every place that prints Q is masked
+  function isChargeHidden() {
+    return !!(ElectroLab.tasks && ElectroLab.tasks.isChargeHidden && ElectroLab.tasks.isChargeHidden());
+  }
+
+  function notifyTasks() {
+    if (eqUI.phase === 'quiet') eqUI.phase = 'idle';
+    if (ElectroLab.tasks && ElectroLab.tasks.evaluateWhenSettled) ElectroLab.tasks.evaluateWhenSettled();
+  }
+
   function performUndo() {
+    if (isPredictionLocked()) return;
     if (history.idx <= 0) return;
     history.idx -= 1;
     applySnapshot(history.stack[history.idx]);
   }
 
   function performRedo() {
+    if (isPredictionLocked()) return;
     if (history.idx >= history.stack.length - 1) return;
     history.idx += 1;
     applySnapshot(history.stack[history.idx]);
@@ -95,7 +118,10 @@
   }
 
   function formatQ(q) {
-    return q > 0 ? '+' + q : String(q);
+    const r = Math.round(q * 10) / 10;
+    const clean = Object.is(r, -0) ? 0 : r;
+    const str = Number.isInteger(clean) ? String(clean) : clean.toFixed(1);
+    return clean > 0 ? '+' + str : str;
   }
 
   function chargeBadgeClass(q) {
@@ -106,6 +132,10 @@
 
   function getSelectedEntity() {
     const state = ElectroLab.state;
+    if (state.selectedId === 'cloth') {
+      if (state.cloth.active) return state.cloth;
+      state.selectedId = null;
+    }
     return (
       ElectroLab.physics.findEntityById(state.selectedId, state) ||
       state.conductors[0] ||
@@ -212,29 +242,52 @@
     return null;
   }
 
-  function hitConductor(px, py) {
+  function hitOneConductor(c, px, py) {
+    const state = ElectroLab.state;
+    if (c.type === 'sphere' || c.type === 'cage') {
+      const d = Math.hypot(px - c.x, py - c.y);
+      const onStand = Math.abs(px - c.x) <= 36 && py >= c.y + c.radius && py <= state.benchY;
+      return d <= c.radius + 8 || onStand;
+    }
+    if (c.type === 'electroscope') {
+      const knobY = c.y + c.knobOffsetY;
+      const onKnob = Math.hypot(px - c.x, py - knobY) <= c.knobRadius + 22;
+      const onStem = Math.abs(px - c.x) <= 18 && py >= knobY && py <= c.y - c.jarHeight * 0.5 + 16;
+      const onJar =
+        Math.abs(px - c.x) <= c.jarWidth * 0.5 + 8 &&
+        py >= c.y - c.jarHeight * 0.5 - 10 &&
+        py <= state.benchY;
+      return onKnob || onStem || onJar;
+    }
+    if (c.type === 'pithball') {
+      const onBall = Math.hypot(px - c.ballX, py - c.ballY) <= c.radius + 12;
+      const onStand = Math.abs(px - (c.x + 28)) <= 22 && py >= c.pivotY - 8 && py <= state.benchY;
+      const onLabel = Math.abs(px - c.x) <= 48 && py >= state.benchY && py <= state.benchY + 34;
+      return onBall || onStand || onLabel;
+    }
+    return false;
+  }
+
+  /**
+   * preferInner (default true): clicking ON the sphere / electroscope inside a Faraday cage selects
+   * that object (so its charge / radius can be adjusted); clicking the cage mesh elsewhere selects the cage.
+   */
+  function hitConductor(px, py, preferInner) {
     const state = ElectroLab.state;
     for (let i = state.conductors.length - 1; i >= 0; i--) {
       const c = state.conductors[i];
-      if (c.type === 'sphere' || c.type === 'cage') {
-        const d = Math.hypot(px - c.x, py - c.y);
-        const onStand = Math.abs(px - c.x) <= 36 && py >= c.y + c.radius && py <= state.benchY;
-        if (d <= c.radius + 8 || onStand) return c;
-      } else if (c.type === 'electroscope') {
-        const knobY = c.y + c.knobOffsetY;
-        const onKnob = Math.hypot(px - c.x, py - knobY) <= c.knobRadius + 22;
-        const onStem = Math.abs(px - c.x) <= 18 && py >= knobY && py <= c.y - c.jarHeight * 0.5 + 16;
-        const onJar =
-          Math.abs(px - c.x) <= c.jarWidth * 0.5 + 8 &&
-          py >= c.y - c.jarHeight * 0.5 - 10 &&
-          py <= state.benchY;
-        if (onKnob || onStem || onJar) return c;
-      } else if (c.type === 'pithball') {
-        const onBall = Math.hypot(px - c.ballX, py - c.ballY) <= c.radius + 12;
-        const onStand = Math.abs(px - (c.x + 28)) <= 22 && py >= c.pivotY - 8 && py <= state.benchY;
-        const onLabel = Math.abs(px - c.x) <= 48 && py >= state.benchY && py <= state.benchY + 34;
-        if (onBall || onStand || onLabel) return c;
+      if (!hitOneConductor(c, px, py)) continue;
+      if (c.type === 'cage' && preferInner !== false && c.enclosedId) {
+        const inner = state.conductors.find((item) => item.id === c.enclosedId);
+        if (inner) {
+          const tight =
+            inner.type === 'sphere'
+              ? Math.hypot(px - inner.x, py - inner.y) <= inner.radius
+              : hitOneConductor(inner, px, py) && py <= inner.y + inner.jarHeight * 0.5;
+          if (tight) return inner;
+        }
       }
+      return c;
     }
     return null;
   }
@@ -243,7 +296,11 @@
    * Wire targets include BOTH rods AND bench conductors!
    */
   function hitWireTarget(px, py) {
-    return hitRod(px, py) || hitConductor(px, py);
+    const rod = hitRod(px, py);
+    if (rod) return rod;
+    // Wires attach to the cage itself (not the object inside), and never to insulated pith balls
+    const c = hitConductor(px, py, false);
+    return c && c.type !== 'pithball' ? c : null;
   }
 
   function makeAttachEndpoint(entity, px, py) {
@@ -408,10 +465,11 @@
     canvas.addEventListener('pointerdown', (evt) => {
       const pos = getPos(evt);
       const state = ElectroLab.state;
+      if (eqUI.phase === 'quiet') eqUI.phase = 'idle'; // the student acts: report what happens next
 
       // 0. Faraday Cage Placement Mode: click a sphere or electroscope to enclose it!
       if (state.cagePlaceMode) {
-        const target = hitConductor(pos.x, pos.y);
+        const target = hitConductor(pos.x, pos.y, false);
         if (target && (target.type === 'sphere' || target.type === 'electroscope')) {
           if (!ElectroLab.physics.getCageEnclosing(target.id, state)) {
             const cage = ElectroLab.physics.createFaradayCageForTarget(target);
@@ -444,10 +502,15 @@
         state.selectedWireId = null;
         pushHistory();
         syncAllUI();
-        if (ElectroLab.tasks) {
-          ElectroLab.tasks.evaluateOnRelease();
-          setTimeout(() => ElectroLab.tasks.evaluateOnRelease(), 260);
-        }
+        notifyTasks();
+        return;
+      }
+
+      // If a click-to-connect draftWire is already active, clicking a 2nd target completes the wire!
+      if (state.draftWire && state.draftWire.sticky) {
+        finishDraftWire(pos.x, pos.y);
+        canvas.style.cursor = state.wireToolActive ? 'crosshair' : 'default';
+        notifyTasks();
         return;
       }
 
@@ -457,8 +520,11 @@
         const gPos = ElectroLab.physics.getGroundTerminalPos();
         state.draftWire = {
           from: { kind: 'ground', x: gPos.x, y: gPos.y - 14 },
+          startX: pos.x,
+          startY: pos.y,
           curX: pos.x,
-          curY: pos.y
+          curY: pos.y,
+          sticky: false
         };
         canvas.style.cursor = 'crosshair';
         return;
@@ -473,8 +539,11 @@
           if (target.type === 'rod') state.activeRodId = target.id;
           state.draftWire = {
             from: makeAttachEndpoint(target, pos.x, pos.y),
+            startX: pos.x,
+            startY: pos.y,
             curX: pos.x,
-            curY: pos.y
+            curY: pos.y,
+            sticky: false
           };
           canvas.style.cursor = 'crosshair';
           syncAllUI();
@@ -497,6 +566,7 @@
 
       canvas.setPointerCapture(evt.pointerId);
       if (hit.kind === 'cloth') {
+        state.selectedId = 'cloth';
         state.dragTarget = {
           kind: 'cloth',
           offsetX: pos.x - state.cloth.x,
@@ -505,6 +575,7 @@
           lastY: pos.y
         };
         canvas.style.cursor = 'grabbing';
+        syncSelectedUI();
       } else if (hit.kind === 'rod') {
         const rod = state.rods.find((r) => r.id === hit.id);
         if (rod) {
@@ -548,6 +619,7 @@
       }
 
       if (state.dragTarget) {
+        state.dragTarget.moved = true;
         if (state.dragTarget.kind === 'cloth') {
           const dx = pos.x - state.dragTarget.lastX;
           const dy = pos.y - state.dragTarget.lastY;
@@ -601,30 +673,33 @@
 
     const endPointer = (evt) => {
       const state = ElectroLab.state;
-      if (state.draftWire) {
+      if (state.draftWire && !state.draftWire.sticky) {
         const pos = getPos(evt);
-        finishDraftWire(pos.x, pos.y);
-        canvas.style.cursor = state.wireToolActive ? 'crosshair' : 'default';
+        const movedDist = Math.hypot(pos.x - (state.draftWire.startX || pos.x), pos.y - (state.draftWire.startY || pos.y));
         try {
           canvas.releasePointerCapture(evt.pointerId);
         } catch (_) {}
-        if (ElectroLab.tasks) {
-          ElectroLab.tasks.evaluateOnRelease();
-          setTimeout(() => ElectroLab.tasks.evaluateOnRelease(), 350);
+        if (movedDist < 18) {
+          // Short click/tap: keep draft wire active for effortless click-to-click connection!
+          state.draftWire.sticky = true;
+          canvas.style.cursor = 'crosshair';
+          return;
         }
+        finishDraftWire(pos.x, pos.y);
+        canvas.style.cursor = state.wireToolActive ? 'crosshair' : 'default';
+        notifyTasks();
         return;
       }
       if (state.dragTarget) {
+        const moved = !!state.dragTarget.moved;
+        // Clear the in-progress drag BEFORE evaluating (otherwise "settled" would never be true)
         state.dragTarget = null;
         canvas.style.cursor = 'default';
         try {
           canvas.releasePointerCapture(evt.pointerId);
         } catch (_) {}
-        pushHistory();
-        if (ElectroLab.tasks) {
-          ElectroLab.tasks.evaluateOnRelease();
-          setTimeout(() => ElectroLab.tasks.evaluateOnRelease(), 380);
-        }
+        if (moved) pushHistory();
+        notifyTasks();
       }
     };
 
@@ -725,7 +800,7 @@
       els.btnQPithEye.classList.toggle('active', piths.length > 0 && anyVisible);
       els.btnQPithEye.title = anyVisible ? '全部測電小球：改為隱藏電性' : '全部測電小球：顯示電性';
     }
-    if (els.btnQDuplicate) els.btnQDuplicate.disabled = !sel || sel.type === 'cage';
+    if (els.btnQDuplicate) els.btnQDuplicate.disabled = !sel || sel.type === 'cage' || sel.type === 'cloth';
     if (els.btnQDelOne) els.btnQDelOne.disabled = !sel;
     if (els.btnQClearAll) {
       els.btnQClearAll.disabled = state.conductors.length === 0 && state.rods.length === 0 && !state.cloth.active;
@@ -739,8 +814,12 @@
     els.selectedBox.classList.remove('hidden');
     const q = ElectroLab.physics.getCharge(sel);
     els.selectedName.textContent = sel.name;
+    const hideQ = isChargeHidden();
     if (sel.type === 'pithball' && !sel.showCharge) {
       els.selectedCharge.textContent = 'Q = ?（已隱藏）';
+      els.selectedCharge.className = 'badge-charge neutral';
+    } else if (hideQ) {
+      els.selectedCharge.textContent = 'Q = ?（作答中）';
       els.selectedCharge.className = 'badge-charge neutral';
     } else {
       els.selectedCharge.textContent = 'Q = ' + formatQ(q);
@@ -748,6 +827,12 @@
     }
 
     // Pith Ball individual show/hide polarity button
+    // Cloth: silk / fur switch
+    els.clothMaterialGroup.classList.toggle('hidden', sel.type !== 'cloth');
+    if (sel.type === 'cloth') {
+      els.clothMaterialBtns.forEach((btn) => btn.classList.toggle('active', btn.dataset.cloth === sel.material));
+    }
+
     if (sel.type === 'pithball') {
       els.pithToggleBox.classList.remove('hidden');
       els.btnSelPithReveal.textContent = sel.showCharge ? '🙈 隱藏此小球電性' : '👁️ 顯示此小球電性';
@@ -756,11 +841,12 @@
     }
 
     // Adjustable Initial Charge Q for Metal Sphere & Gold-Leaf Electroscope
-    if (sel.type === 'sphere' || sel.type === 'electroscope') {
+    if (sel.type === 'sphere' || sel.type === 'electroscope' || sel.type === 'cloth') {
       els.conductorChargeBox.classList.remove('hidden');
+      els.conductorChargeLabel.textContent = sel.type === 'cloth' ? '帶電量 Q' : '初始帶電量 Q';
       const clampedQ = clamp(q, -8, 8);
       els.conductorChargeSlider.value = String(clampedQ);
-      els.conductorChargeVal.textContent = formatQ(q);
+      els.conductorChargeVal.textContent = hideQ ? '?' : formatQ(q);
     } else {
       els.conductorChargeBox.classList.add('hidden');
     }
@@ -771,8 +857,8 @@
       els.sphereRadiusSlider.value = String(sel.radius);
       els.sphereRadiusVal.textContent = (sel.radius / 10).toFixed(1) + ' cm';
       const v = ElectroLab.physics.getSpherePotential(sel);
-      els.spherePotentialVal.textContent = (v > 0 ? '+' : '') + v.toFixed(1);
-      els.spherePotentialVal.className = chargeBadgeClass(v > 0.05 ? 1 : v < -0.05 ? -1 : 0);
+      els.spherePotentialVal.textContent = hideQ ? '?' : (v > 0 ? '+' : '') + v.toFixed(1);
+      els.spherePotentialVal.className = hideQ ? 'badge-charge neutral' : chargeBadgeClass(v > 0.05 ? 1 : v < -0.05 ? -1 : 0);
     } else {
       els.sphereSizeBox.classList.add('hidden');
     }
@@ -805,8 +891,8 @@
 
     for (const rod of state.rods) {
       const p = rod.protons.length;
-      const e = rod.electrons.length;
-      const q = p - e;
+      const q = ElectroLab.physics.getCharge(rod);
+      const e = Math.round((p - q) * 10) / 10;
       totalPos += p;
       totalNeg += e;
       totalNet += q;
@@ -840,8 +926,8 @@
     let hasHiddenPith = false;
     for (const c of state.conductors) {
       const p = c.protons.length;
-      const e = c.electrons.length;
-      const q = p - e;
+      const q = ElectroLab.physics.getCharge(c);
+      const e = Math.round((p - q) * 10) / 10;
       if (c.type === 'pithball' && !c.showCharge) {
         hasHiddenPith = true;
         rows.push(
@@ -870,8 +956,12 @@
     }
 
     els.chargeTbody.innerHTML = rows.join('');
-    els.totalPos.textContent = hasHiddenPith ? '?' : String(totalPos);
-    els.totalNeg.textContent = hasHiddenPith ? '?' : String(totalNeg);
+    const fmtNum = (n) => {
+      const r = Math.round(n * 10) / 10;
+      return Number.isInteger(r) ? String(r) : r.toFixed(1);
+    };
+    els.totalPos.textContent = hasHiddenPith ? '?' : fmtNum(totalPos);
+    els.totalNeg.textContent = hasHiddenPith ? '?' : fmtNum(totalNeg);
     els.totalNet.textContent = hasHiddenPith ? '?' : formatQ(totalNet);
     els.conservationStatus.textContent = anyGrounded
       ? '接地中（與大地交換電子）'
@@ -915,12 +1005,21 @@
     const rod = ElectroLab.physics.getActiveRod();
     const tip = rod ? ElectroLab.physics.getRodTip(rod) : { x: -999, y: -999 };
     const guide = state.guide;
-    const s0 = state.conductors[0];
-    const s1 = state.conductors[1];
+    const spheres = state.conductors.filter((c) => c.type === 'sphere');
+    const s0 = spheres[0] || state.conductors[0];
+    const s1 = spheres[1] || state.conductors[1];
 
     let badge = '現象觀察';
     let tone = 'normal';
     let text = '拖曳帶電棒或元件進行操作，觀察自由電子如何移動。';
+
+    // Don't let the narrator give away the answer of a "predict the charge" task step
+    if (isChargeHidden()) {
+      els.narratorBadge.textContent = '作答中';
+      els.narratorBadge.className = 'narrator-badge';
+      els.narratorText.textContent = '依任務卡操作並觀察粒子的分布；電量數值會在你送出答案後顯示。';
+      return;
+    }
 
     // High-priority educational callouts for Rod Grounding (Insulator vs Metal Conductor!)
     const groundedInsulator = state.rods.find(
@@ -1171,6 +1270,7 @@
     state.selectedId = rod.id;
     ElectroLab.physics.refreshAllRodNames();
     state.guide.done.add = true;
+    pushHistory();
     syncAllUI();
   }
 
@@ -1186,6 +1286,7 @@
         ElectroLab.physics.loadScenario(sc);
         els.chkAllowContact.checked = ElectroLab.state.allowContact;
         resetHistory();
+        resetEqStatus();
         syncAllUI();
       });
     });
@@ -1217,6 +1318,7 @@
       ElectroLab.physics.loadScenario(ElectroLab.state.scenario);
       els.chkAllowContact.checked = ElectroLab.state.allowContact;
       resetHistory();
+      resetEqStatus();
       syncAllUI();
     };
     els.btnReset.addEventListener('click', resetCurrentScenario);
@@ -1234,6 +1336,7 @@
       const sel = getSelectedEntity();
       if (!sel || sel.type === 'cage') return;
 
+      if (sel.type === 'cloth') return;
       if (sel.type === 'rod') {
         if (state.rods.length >= 3) return;
         const copy = ElectroLab.physics.createRod(
@@ -1288,6 +1391,7 @@
       if (piths.length === 0) return;
       const shouldShow = piths.some((p) => !p.showCharge);
       for (const p of piths) p.showCharge = shouldShow;
+      pushHistory();
       syncAllUI();
     });
 
@@ -1387,11 +1491,13 @@
       ElectroLab.state.selectedWireId = null;
       pushHistory();
       syncAllUI();
+      notifyTasks();
     });
 
     els.frictionPairBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         ElectroLab.physics.setFrictionPair(btn.dataset.pair);
+        pushHistory();
         syncAllUI();
         if (ElectroLab.tasks) ElectroLab.tasks.evaluateOnRelease();
       });
@@ -1403,7 +1509,9 @@
         const rod = ElectroLab.physics.getActiveRod();
         if (!rod) return;
         ElectroLab.physics.setRodMaterialMode(rod, btn.dataset.material);
+        pushHistory();
         syncAllUI();
+        notifyTasks();
       });
     });
 
@@ -1413,7 +1521,9 @@
         const rod = ElectroLab.physics.getActiveRod();
         if (!rod) return;
         ElectroLab.physics.setRodPolarity(rod, Number(btn.dataset.polarity));
+        pushHistory();
         syncAllUI();
+        notifyTasks();
       });
     });
 
@@ -1423,12 +1533,15 @@
       ElectroLab.physics.setRodStrength(rod, Number(e.target.value));
       syncAllUI();
     });
+    els.rodStrength.addEventListener('change', pushHistory);
 
     const triggerRecharge = () => {
       const rod = ElectroLab.physics.getActiveRod();
       if (!rod) return;
       ElectroLab.physics.startRodRecharge(rod);
+      pushHistory();
       syncAllUI();
+      notifyTasks();
     };
     els.btnQuickRecharge.addEventListener('click', triggerRecharge);
     els.btnPanelRecharge.addEventListener('click', triggerRecharge);
@@ -1478,8 +1591,49 @@
 
     els.conductorChargeSlider.addEventListener('input', (e) => {
       const sel = getSelectedEntity();
-      if (!sel || (sel.type !== 'sphere' && sel.type !== 'electroscope')) return;
-      ElectroLab.physics.setConductorCharge(sel, Number(e.target.value));
+      if (!sel) return;
+      if (sel.type === 'cloth') {
+        ElectroLab.physics.setClothCharge(sel, Number(e.target.value));
+      } else if (sel.type === 'sphere' || sel.type === 'electroscope') {
+        ElectroLab.physics.setConductorCharge(sel, Number(e.target.value));
+      } else {
+        return;
+      }
+      syncAllUI();
+    });
+
+    // Cloth material (silk / fur). In the friction scene this is the same as the material-pair panel.
+    els.clothMaterialBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const state = ElectroLab.state;
+        const mat = btn.dataset.cloth;
+        if (state.scenario === 'friction') {
+          ElectroLab.physics.setFrictionPair(mat === 'fur' ? 'fur-plastic' : 'silk-glass');
+        } else {
+          ElectroLab.physics.setClothMaterial(state.cloth, mat);
+        }
+        state.selectedId = 'cloth';
+        pushHistory();
+        syncAllUI();
+        notifyTasks();
+      });
+    });
+
+    // Add (or re-add) the single cloth next to the active rod
+    els.btnAddCloth.addEventListener('click', () => {
+      const state = ElectroLab.state;
+      const cl = state.cloth;
+      if (!cl.active) {
+        const rod = ElectroLab.physics.getActiveRod();
+        const mat = rod && rod.material === 'plastic' ? 'fur' : 'silk';
+        cl.active = true;
+        ElectroLab.physics.setClothMaterial(cl, mat);
+        ElectroLab.physics.setClothCharge(cl, 0);
+        cl.x = clamp(rod ? rod.x + 12 : state.width * 0.3, 60, state.width - 60);
+        cl.y = clamp(rod ? rod.y - 96 : 140, 64, state.benchY - 40);
+      }
+      state.selectedId = 'cloth';
+      pushHistory();
       syncAllUI();
     });
     els.conductorChargeSlider.addEventListener('change', pushHistory);
@@ -1501,6 +1655,7 @@
       state.conductors.push(pb);
       autoSpreadConductorsIfCrowded(pb);
       state.selectedId = pb.id;
+      pushHistory();
       syncAllUI();
     };
     els.btnAddPithPos.addEventListener('click', () => addPith('pos'));
@@ -1512,6 +1667,7 @@
       const sel = getSelectedEntity();
       if (!sel || sel.type !== 'pithball') return;
       sel.showCharge = !sel.showCharge;
+      pushHistory();
       syncAllUI();
     });
 
@@ -1525,7 +1681,9 @@
       const idx = state.conductors.findIndex((c) => c.id === cage.id);
       if (idx >= 0) state.conductors.splice(idx, 1);
       state.selectedId = cage.enclosedId || (state.conductors[0] || {}).id || null;
+      pushHistory();
       syncAllUI();
+      notifyTasks();
     });
 
     els.btnQuickSeparate.addEventListener('click', () => {
@@ -1539,7 +1697,9 @@
       } else {
         b.x = clamp(a.x + a.radius + b.radius + 1, 90, ElectroLab.state.width - 90);
       }
+      pushHistory();
       syncSelectedUI();
+      notifyTasks();
     });
 
     els.btnSelNeutralize.addEventListener('click', () => {
@@ -1548,6 +1708,7 @@
       ElectroLab.physics.neutralizeEntity(sel);
       pushHistory();
       syncAllUI();
+      notifyTasks();
     });
 
     const removeSelectedEntity = () => {
@@ -1555,6 +1716,14 @@
       const sel = getSelectedEntity();
       if (!sel) return;
 
+      if (sel.type === 'cloth') {
+        state.cloth.active = false;
+        state.selectedId = (state.conductors[0] || state.rods[0] || {}).id || null;
+        pushHistory();
+        syncAllUI();
+        notifyTasks();
+        return;
+      }
       ElectroLab.physics.removeWiresForEntity(sel.id);
       if (sel.type === 'rod') {
         const idx = state.rods.findIndex((r) => r.id === sel.id);
@@ -1568,12 +1737,72 @@
       state.selectedId = (state.conductors[0] || state.rods[0] || {}).id || null;
       pushHistory();
       syncAllUI();
+      notifyTasks();
     };
     els.btnSelRemove.addEventListener('click', removeSelectedEntity);
     els.btnQDelOne.addEventListener('click', removeSelectedEntity);
   }
 
+  /* ---------- Electrostatic-equilibrium status chip ---------- */
+  const eqUI = { phase: 'idle', settledAt: 0 };
+
+  function updateEqStatus() {
+    const el = els.eqStatus;
+    if (!el) return;
+    const state = ElectroLab.state;
+    const balanced = ElectroLab.physics.isEquilibrium(state);
+    const kind = state.motionKind;
+    const now = performance.now();
+
+    // Right after a scene loads, its electrons arrange themselves: stay silent until that first
+    // equilibrium (or until the student touches something)
+    if (eqUI.phase === 'quiet') {
+      if (balanced) eqUI.phase = 'idle';
+      return;
+    }
+
+    if (!balanced) {
+      // While moving (or not yet still long enough) show what is still going on
+      const text = kind === 'mech' ? '金箔／小球擺動中…' : '電子移動中…';
+      if (kind || eqUI.phase === 'moving') {
+        eqUI.phase = 'moving';
+        if (eqUI.lastKind !== kind && kind) eqUI.lastKind = kind;
+        el.textContent = eqUI.lastKind === 'mech' ? '金箔／小球擺動中…' : text;
+        el.title = '電荷或裝置仍在變化中；靜止後才是最後結果';
+        el.className = 'eq-status moving';
+      }
+      return;
+    }
+    if (eqUI.phase === 'moving') {
+      eqUI.phase = 'settled';
+      eqUI.settledAt = now;
+      eqUI.lastKind = null;
+      el.textContent = '✓ 已達靜電平衡';
+      el.title = '電子不再移動，現在看到的就是最後結果';
+      el.className = 'eq-status settled';
+      return;
+    }
+    if (eqUI.phase === 'settled') {
+      const age = now - eqUI.settledAt;
+      if (age > 2600) el.classList.add('fading');
+      if (age > 3100) {
+        eqUI.phase = 'idle';
+        el.className = 'eq-status hidden';
+      }
+    }
+  }
+
+  // A freshly loaded scene starts in equilibrium: don't greet it with a "moving" chip
+  function resetEqStatus() {
+    eqUI.phase = 'quiet';
+    eqUI.lastKind = null;
+    ElectroLab.state.eqCalm = 0; // the new scene must first prove it is still
+    ElectroLab.state.motionKind = null;
+    if (els.eqStatus) els.eqStatus.className = 'eq-status hidden';
+  }
+
   function syncAllUI() {
+    updateEqStatus();
     syncRodAndFrictionUI();
     syncSelectedUI();
     renderChargeTable();
@@ -1615,6 +1844,7 @@
     els.btnQuickSeparate = $('btn-quick-separate');
     els.btnQuickRecharge = $('btn-quick-recharge');
 
+    els.eqStatus = $('eq-status');
     els.narratorBadge = $('narrator-badge');
     els.narratorText = $('narrator-text');
 
@@ -1639,6 +1869,10 @@
     els.btnAddSphere = $('btn-add-sphere');
     els.btnAddElectroscope = $('btn-add-electroscope');
     els.btnAddCage = $('btn-add-cage');
+    els.btnAddCloth = $('btn-add-cloth');
+    els.clothMaterialGroup = $('cloth-material-group');
+    els.clothMaterialBtns = Array.from(document.querySelectorAll('#cloth-material-group .seg-btn'));
+    els.conductorChargeLabel = $('conductor-charge-label');
     els.btnAddPithPos = $('btn-add-pith-pos');
     els.btnAddPithNeg = $('btn-add-pith-neg');
     els.btnAddPithNeu = $('btn-add-pith-neu');
@@ -1690,6 +1924,8 @@
     syncAllUI: syncAllUI,
     pushHistory: pushHistory,
     resetHistory: resetHistory,
+    resetEqStatus: resetEqStatus,
+    isChargeHidden: isChargeHidden,
     isHostInteractiveHit: isHostInteractiveHit
   };
 })(window);

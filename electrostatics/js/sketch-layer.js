@@ -1,4 +1,4 @@
-﻿/*!
+/*!
  * SketchLayer — 可收合的畫布標註工具（教學模擬用）
  * 用法：const sk = SketchLayer.create(hostCanvas, hostAdapter, options)
  * 不依賴任何框架或圖示庫；標註存世界座標，畫在疊在上方的透明畫布。
@@ -811,6 +811,8 @@
     function onKey(e) {
       const tg = e.target, tag = tg && tg.tagName;
       if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !/range|checkbox|radio|button|color/.test(tg.type)) || (tg && tg.isContentEditable)) return;
+      // 收合時不攔任何快捷鍵（Ctrl+Z 等交還給宿主，避免復原到看不見的標註）
+      if (st.collapsed) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       if (e.code === 'Space') { st.space = true; return; }
       if (e.key === 'Escape') {

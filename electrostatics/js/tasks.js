@@ -4,6 +4,13 @@
   const ElectroLab = (global.ElectroLab = global.ElectroLab || {});
   const STORAGE_KEY = 'electroLab_taskRecords_v1';
 
+  // Rod parked at the far left has its tip at x ≈ 158; a sphere at x ≥ 435 is then > 265px away ("far")
+  const FAR_CLEAR_X = 435;
+
+  function getSpheres(st) {
+    return st.conductors.filter((c) => c.type === 'sphere');
+  }
+
   /* ==================== Template A: Inquiry Step Cards (Cards 1~5, No Faraday Cage) ==================== */
 
   const INQUIRY_CARDS = [
@@ -148,7 +155,7 @@
               label: '將帶正電棒移近金屬球，使自由電子明顯左移',
               test: (st) => {
                 const rod = ElectroLab.physics.getActiveRod();
-                const s0 = st.conductors[0];
+                const s0 = getSpheres(st)[0];
                 if (!rod || !s0) return false;
                 const tip = ElectroLab.physics.getRodTip(rod);
                 return Math.hypot(tip.x - s0.x, tip.y - s0.y) < 205 && s0.polarizationX <= -0.14;
@@ -201,7 +208,7 @@
               label: '曾靠近感應，再將帶電棒移回遠處（電子恢復均勻）',
               test: (st, vis) => {
                 const rod = ElectroLab.physics.getActiveRod();
-                const s0 = st.conductors[0];
+                const s0 = getSpheres(st)[0];
                 if (!rod || !s0) return false;
                 const tip = ElectroLab.physics.getRodTip(rod);
                 return vis.hadNearIn23 && Math.hypot(tip.x - s0.x, tip.y - s0.y) > 265 && Math.abs(s0.polarizationX) < 0.14;
@@ -237,7 +244,7 @@
               id: 'groundFlowIn',
               label: '玻璃棒靠近並接地，使金屬球 Q ≤ -3',
               test: (st) => {
-                const s0 = st.conductors[0];
+                const s0 = getSpheres(st)[0];
                 return !!s0 && ElectroLab.physics.isConductorGrounded(s0, st.wires) && ElectroLab.physics.getCharge(s0) <= -3;
               }
             }
@@ -263,7 +270,7 @@
               id: 'wrongOrderSeen',
               label: '保持接地移遠玻璃棒，觀察金屬球回到 Q = 0',
               test: (st, vis) => {
-                const s0 = st.conductors[0];
+                const s0 = getSpheres(st)[0];
                 const rod = ElectroLab.physics.getActiveRod();
                 if (!s0 || !rod) return false;
                 const tip = ElectroLab.physics.getRodTip(rod);
@@ -271,7 +278,7 @@
                   vis.hadGroundedNeg &&
                   ElectroLab.physics.isConductorGrounded(s0, st.wires) &&
                   Math.hypot(tip.x - s0.x, tip.y - s0.y) > 265 &&
-                  ElectroLab.physics.getCharge(s0) === 0
+                  Math.abs(ElectroLab.physics.getCharge(s0)) < 0.05
                 );
               }
             }
@@ -297,7 +304,7 @@
               id: 'chargedProperly',
               label: '先斷開接地再移遠玻璃棒，使金屬球維持 Q ≤ -3',
               test: (st) => {
-                const s0 = st.conductors[0];
+                const s0 = getSpheres(st)[0];
                 const rod = ElectroLab.physics.getActiveRod();
                 if (!s0 || !rod) return false;
                 const tip = ElectroLab.physics.getRodTip(rod);
@@ -330,7 +337,7 @@
               id: 'nearGrounded',
               label: '將接地線接在金屬球左半邊（近端）並完成負電起電',
               test: (st) => {
-                const s0 = st.conductors[0];
+                const s0 = getSpheres(st)[0];
                 const rod = ElectroLab.physics.getActiveRod();
                 if (!s0 || !rod) return false;
                 const tip = ElectroLab.physics.getRodTip(rod);
@@ -371,7 +378,7 @@
               id: 'contactTransfer',
               label: '碰觸金屬球並拉開，使金屬球帶正電（Q ≥ +2）',
               test: (st) => {
-                const s0 = st.conductors[0];
+                const s0 = getSpheres(st)[0];
                 const rod = ElectroLab.physics.getActiveRod();
                 if (!s0 || !rod) return false;
                 return (
@@ -492,8 +499,9 @@
         data.ok = false;
       },
       check: (st) => {
-        const sA = st.conductors[0];
-        const sB = st.conductors[1];
+        const spheres = getSpheres(st);
+        const sA = spheres[0];
+        const sB = spheres[1];
         const rod = ElectroLab.physics.getActiveRod();
         if (!sA || !sB || !rod) return false;
         const connected = ElectroLab.physics.areConductorsConnected(sA, sB, st.wires);
@@ -501,30 +509,31 @@
         const far = Math.hypot(tip.x - sA.x, tip.y - sA.y) > 265;
         const qA = ElectroLab.physics.getCharge(sA);
         const qB = ElectroLab.physics.getCharge(sB);
-        return !connected && far && qA <= -3 && qB === -qA;
+        return !connected && far && qA <= -3 && Math.abs(qB + qA) < 0.15;
       },
       feedback: (st) => {
-        const sA = st.conductors[0];
-        const sB = st.conductors[1];
+        const spheres = getSpheres(st);
+        const sA = spheres[0];
+        const sB = spheres[1];
         const rod = ElectroLab.physics.getActiveRod();
         if (!sA || !sB || !rod) return '';
         const qA = ElectroLab.physics.getCharge(sA);
         const connected = ElectroLab.physics.areConductorsConnected(sA, sB, st.wires);
         const tip = ElectroLab.physics.getRodTip(rod);
         const far = Math.hypot(tip.x - sA.x, tip.y - sA.y) > 265;
-        if (!connected && qA <= -3 && !far) return '兩球已鎖住電荷，請再把帶電棒移回更遠處！';
+        if (!connected && qA <= -3 && !far) return '兩球已鎖住電荷，請再把帶電棒移到更遠處（也可以往左上角拖）！';
         if (connected && far && qA === 0) return '兩球還沒分開就移開帶電棒，電子又均勻回流了！';
         return '';
       },
       quiz: {
         q: '【結論複選】關於雙球感應起電，下列哪些正確？',
         opts: [
-          'A. 兩球最後帶等量異性電',
-          'B. 必須在移開帶電棒「前」先分開兩球',
-          'C. 過程中有正電荷從 A 球跑到 B 球',
+          'A. 過程中有正電荷從 A 球跑到 B 球',
+          'B. 兩球最後帶等量異性電',
+          'C. 必須在移開帶電棒「前」先分開兩球',
           'D. 兩球淨電荷總和維持為 0'
         ],
-        ans: [0, 1, 3]
+        ans: [1, 2, 3]
       },
       explain: '雙球感應起電只靠自由電子跨球移動，在帶電棒尚未移開前先分開兩球，即可鎖住等量異性電且總電荷守恆！'
     },
@@ -543,7 +552,7 @@
         ElectroLab.physics.loadScenario('grounding');
       },
       check: (st) => {
-        const s0 = st.conductors[0];
+        const s0 = getSpheres(st)[0];
         const rod = ElectroLab.physics.getActiveRod();
         if (!s0 || !rod) return false;
         const tip = ElectroLab.physics.getRodTip(rod);
@@ -554,7 +563,7 @@
         );
       },
       feedback: (st) => {
-        const s0 = st.conductors[0];
+        const s0 = getSpheres(st)[0];
         const rod = ElectroLab.physics.getActiveRod();
         if (!s0 || !rod) return '';
         const q = ElectroLab.physics.getCharge(s0);
@@ -566,11 +575,11 @@
         q: '【結論複選】想用接地法讓金屬球最後帶「正電」，下列哪些正確？',
         opts: [
           'A. 應使用帶負電的帶電體靠近',
-          'B. 接地時自由電子由金屬球流向大地',
-          'C. 接地線必須接在遠端，接近端會失敗',
-          'D. 應先斷開接地，再移開帶電體'
+          'B. 接地線必須接在遠端，接近端會失敗',
+          'C. 接地時自由電子由金屬球流向大地',
+          'D. 應先移開帶電體，再斷開接地'
         ],
-        ans: [0, 1, 3]
+        ans: [0, 2]
       },
       explain: '以帶負電塑膠棒靠近並接地，金屬球的自由電子會被排斥流向大地；先拔線再移開棒子，球即帶正電！'
     },
@@ -588,13 +597,15 @@
       setup: (st) => {
         ElectroLab.physics.loadScenario('two-spheres');
         if (st.conductors[0] && st.conductors[1]) {
-          st.conductors[0].x = Math.max(240, st.width * 0.42);
+          // Leave room on the left so the rod can really be moved > 265px away (iPad width ≈ 830px)
+          st.conductors[0].x = Math.min(st.width - 110 - 205, Math.max(st.width * 0.42, FAR_CLEAR_X));
           st.conductors[1].x = Math.min(st.width - 110, st.conductors[0].x + 205);
         }
       },
       check: (st, data, vis) => {
-        const sA = st.conductors[0];
-        const sB = st.conductors[1];
+        const spheres = getSpheres(st);
+        const sA = spheres[0];
+        const sB = spheres[1];
         const rod = ElectroLab.physics.getActiveRod();
         if (!sA || !sB || !rod) return false;
         const touching = ElectroLab.physics.areConductorsTouching(sA, sB);
@@ -603,16 +614,22 @@
         const far = Math.hypot(tip.x - sA.x, tip.y - sA.y) > 265;
         const qA = ElectroLab.physics.getCharge(sA);
         const qB = ElectroLab.physics.getCharge(sB);
-        return vis.usedWireBetweenAB && !touching && !wired && far && Math.abs(qA) >= 2 && qA + qB === 0;
+        return vis.usedWireBetweenAB && !touching && !wired && far && Math.abs(qA) >= 2 && Math.abs(qA + qB) < 0.15;
       },
       feedback: (st, data, vis) => {
-        const sA = st.conductors[0];
-        const sB = st.conductors[1];
+        const spheres = getSpheres(st);
+        const sA = spheres[0];
+        const sB = spheres[1];
         if (sA && sB && ElectroLab.physics.areConductorsTouching(sA, sB)) {
           return '這題不能讓兩球直接相碰，請改用「🔌 拉導線」連接兩球！';
         }
         if (vis.usedWireBetweenAB && st.wires.length > 0 && Math.abs(ElectroLab.physics.getCharge(sA)) >= 2) {
           return '電子已跨線轉移！請先點導線 ✕ 斷開連線，再移開帶電棒。';
+        }
+        const rod = ElectroLab.physics.getActiveRod();
+        if (sA && rod && vis.usedWireBetweenAB && st.wires.length === 0 && Math.abs(ElectroLab.physics.getCharge(sA)) >= 2) {
+          const tip = ElectroLab.physics.getRodTip(rod);
+          if (Math.hypot(tip.x - sA.x, tip.y - sA.y) <= 265) return '電荷已鎖住！請把帶電棒移到更遠處（也可以往左上角拖）。';
         }
         return '';
       },
@@ -620,11 +637,12 @@
         q: '【結論複選】以導線連接兩顆分開的金屬球進行感應起電，下列哪些正確？',
         opts: [
           'A. 導線扮演讓自由電子流通的橋梁',
-          'B. 斷開導線等同於「分開兩球」',
-          'C. 只有兩球直接相碰才能感應起電',
-          'D. 兩球最終仍帶等量異性電'
+          'B. 只有兩球直接相碰才能感應起電',
+          'C. 斷開導線等同於「分開兩球」',
+          'D. 兩球最終仍帶等量異性電',
+          'E. 導線連通時，靠近帶電棒的球會帶與棒同性的電'
         ],
-        ans: [0, 1, 3]
+        ans: [0, 2, 3]
       },
       explain: '金屬導線能讓遠距的兩顆金屬球連通成單一導體，斷開導線就能鎖住兩球相反的淨電荷！'
     },
@@ -650,7 +668,7 @@
         }
       },
       check: (st, data) => {
-        const s0 = st.conductors[0];
+        const s0 = getSpheres(st)[0];
         const rod = ElectroLab.physics.getActiveRod();
         if (!s0 || !rod) return false;
         const qA = ElectroLab.physics.getCharge(s0);
@@ -660,11 +678,11 @@
           st.wires.length === 0 &&
           Math.sign(qA) === data.pol &&
           Math.abs(qA) >= 3 &&
-          qA + qR === data.pol * 8
+          Math.abs(qA + qR - data.pol * 8) < 0.15
         );
       },
       feedback: (st, data) => {
-        const s0 = st.conductors[0];
+        const s0 = getSpheres(st)[0];
         const rod = ElectroLab.physics.getActiveRod();
         if (!s0 || !rod) return '';
         if (ElectroLab.physics.isRodTouchingConductor(rod, s0) && Math.abs(ElectroLab.physics.getCharge(s0)) >= 3) {
@@ -675,12 +693,12 @@
       quiz: {
         q: '【結論複選】關於接觸起電，下列哪些正確？',
         opts: [
-          'A. 導體與帶電體分開後帶同性電',
-          'B. 轉移前後兩者總電荷守恆',
-          'C. 帶正電棒接觸時，是正電荷流向金屬球',
-          'D. 實際移動的粒子都是自由電子'
+          'A. 帶正電棒接觸時，是正電荷流向金屬球',
+          'B. 導體與帶電體分開後帶同性電',
+          'C. 實際移動的粒子都是自由電子',
+          'D. 接觸後兩者的淨電荷總和變少，部分電荷消失了'
         ],
-        ans: [0, 1, 3]
+        ans: [1, 2]
       },
       explain: '接觸起電會使導體與帶電體分開後帶上同性電，且不論帶正電或負電，實際轉移的都是自由電子！'
     },
@@ -697,12 +715,16 @@
       ],
       setup: (st) => {
         ElectroLab.physics.loadScenario('induction');
+        // Only the two rods matter here; keep them far apart (> induction range), otherwise the
+        // grounded metal rod is (correctly!) charged by induction from the glass rod and never reaches 0.
+        st.conductors = [];
+        st.selectedId = null;
         const glassRod = ElectroLab.physics.getActiveRod();
         if (glassRod) {
-          glassRod.x = 180;
-          glassRod.y = 140;
+          glassRod.x = Math.max(150, st.width * 0.25);
+          glassRod.y = 110;
         }
-        const metalRod = ElectroLab.physics.createRod(180, 250, {
+        const metalRod = ElectroLab.physics.createRod(Math.min(st.width - 110, Math.max(st.width * 0.62, 330)), st.benchY - 80, {
           material: 'metal',
           polarity: 1,
           strength: 8,
@@ -726,6 +748,9 @@
         const gGnd = ElectroLab.physics.isConductorGrounded(glass, st.wires);
         const mGnd = ElectroLab.physics.isConductorGrounded(metal, st.wires);
         if (gGnd && !mGnd) return '玻璃棒已局部放電，請再拉一條接地線接到「金屬棒」上！';
+        if (mGnd && metal.charge !== 0) {
+          return '金屬棒接地了卻沒有歸零？它離帶電的玻璃棒太近，被感應帶電了！把兩支棒子拉開一點再觀察。';
+        }
         if (!gGnd && mGnd) return '金屬棒已整支歸零，請再拉一條接地線接到「玻璃棒」一端！';
         return '';
       },
@@ -733,11 +758,11 @@
         q: '【結論複選】比較金屬導體與絕緣體接地後的差異，下列哪些正確？',
         opts: [
           'A. 金屬棒自由電子可自由移動，任一點接地會整支中和',
-          'B. 玻璃棒為絕緣體，僅接觸點附近局部電荷中和',
-          'C. 只要接上接地線，所有帶電體都會立刻歸零',
-          'D. 導體內移動的是自由電子'
+          'B. 只要接上接地線，所有帶電體都會立刻歸零',
+          'C. 帶正電玻璃棒接地處，是電子從玻璃棒流向大地',
+          'D. 玻璃棒為絕緣體，僅接觸點附近局部電荷中和'
         ],
-        ans: [0, 1, 3]
+        ans: [0, 3]
       },
       explain: '導體與絕緣體的本質差異在於自由電子能否移動：金屬棒接地全體中和，絕緣玻璃棒只中和局部接點！'
     }
@@ -843,7 +868,10 @@
     chalMultiSel: new Set(),
 
     feedbackMsg: '',
-    feedbackTone: ''
+    feedbackTone: '',
+
+    // "Wait until the apparatus is still, then judge" (C1)
+    waiting: false
   };
 
   const els = {};
@@ -947,6 +975,7 @@
   }
 
   function enterInquiryStep(cardIdx, stepIdx, forceReset) {
+    stopWaiting();
     runtime.mode = 'inquiry';
     runtime.cardIdx = cardIdx;
     runtime.stepIdx = stepIdx;
@@ -981,11 +1010,14 @@
     }
 
     applyContactLock(!!step.lockContact);
+    if (ElectroLab.ui.resetHistory) ElectroLab.ui.resetHistory(); // undo must not jump back into another scene
+    if (ElectroLab.ui.resetEqStatus) ElectroLab.ui.resetEqStatus();
     ElectroLab.ui.syncAllUI();
     renderTaskUI();
   }
 
   function enterChallenge(chalIdx) {
+    stopWaiting();
     runtime.mode = 'challenge';
     runtime.chalIdx = chalIdx;
     runtime.chalData = {};
@@ -1002,6 +1034,8 @@
     syncTopScenarioTab(ch.scenario);
     ch.setup(ElectroLab.state, runtime.chalData);
     applyContactLock(!!ch.lockContact);
+    if (ElectroLab.ui.resetHistory) ElectroLab.ui.resetHistory();
+    if (ElectroLab.ui.resetEqStatus) ElectroLab.ui.resetEqStatus();
     ElectroLab.ui.syncAllUI();
     renderTaskUI();
   }
@@ -1013,6 +1047,7 @@
   }
 
   function collapseTaskCard() {
+    stopWaiting();
     runtime.collapsed = true;
     applyContactLock(false);
     renderTaskUI();
@@ -1020,9 +1055,22 @@
 
   /* ==================== Locks & Release-Only Evaluation ==================== */
 
+  function isPredictionLocked() {
+    if (runtime.collapsed || runtime.mode !== 'inquiry') return false;
+    const step = currentStep();
+    return !!(step.opts && step.opts.length > 0 && runtime.selectedOpt === null);
+  }
+
+  function isChargeHidden() {
+    if (runtime.collapsed || runtime.mode !== 'inquiry') return false;
+    return !!currentStep().hideChargeTable && !runtime.stepPassed;
+  }
+
   function updateLocks() {
     const lockEl = els.predictionLock;
     const chargeTableWrap = document.querySelector('.charge-table-wrap');
+    const sidebar = document.querySelector('.sidebar');
+    if (sidebar) sidebar.classList.toggle('predict-locked', isPredictionLocked());
     if (runtime.collapsed) {
       lockEl.classList.add('hidden');
       if (chargeTableWrap) chargeTableWrap.classList.remove('charge-table-masked');
@@ -1043,8 +1091,19 @@
     }
   }
 
-  function evaluateOnRelease() {
+  function uiSignature() {
+    return JSON.stringify([runtime.chkDone, runtime.chalActionPassed, runtime.feedbackMsg, runtime.waiting]);
+  }
+
+  /**
+   * Judge the current state. opts.final === false → an intermediate call while the apparatus is still
+   * moving: only exploration history is recorded and stale errors are cleared — NO verdict, because a
+   * transient value (e.g. a discharging rod passing through Q = 0) must never count as success.
+   */
+  function evaluateOnRelease(opts) {
     if (runtime.collapsed) return;
+    const final = !opts || opts.final !== false;
+    const before = uiSignature();
     const st = ElectroLab.state;
 
     // Shared exploration history flags
@@ -1055,19 +1114,19 @@
       const step = currentStep();
       if (step.id === '2-3') {
         const rod = ElectroLab.physics.getActiveRod();
-        const s0 = st.conductors[0];
+        const s0 = getSpheres(st)[0];
         if (rod && s0 && Math.hypot(ElectroLab.physics.getRodTip(rod).x - s0.x, ElectroLab.physics.getRodTip(rod).y - s0.y) < 205) {
           runtime.visited.hadNearIn23 = true;
         }
       }
       if (step.id === '3-2') {
-        const s0 = st.conductors[0];
+        const s0 = getSpheres(st)[0];
         if (s0 && ElectroLab.physics.isConductorGrounded(s0, st.wires) && ElectroLab.physics.getCharge(s0) <= -3) {
           runtime.visited.hadGroundedNeg = true;
         }
       }
 
-      if (step.chk && step.chk.length > 0) {
+      if (final && step.chk && step.chk.length > 0) {
         for (const item of step.chk) {
           if (!runtime.chkDone[item.id] && item.test(st, runtime.visited)) {
             runtime.chkDone[item.id] = true;
@@ -1084,19 +1143,72 @@
       }
 
       if (!runtime.chalActionPassed) {
-        if (ch.check(st, runtime.chalData, runtime.visited)) {
+        if (final && ch.check(st, runtime.chalData, runtime.visited)) {
           runtime.chalActionPassed = true;
           runtime.feedbackTone = 'ok';
           runtime.feedbackMsg = '✓ 操作達標！請完成下方結論複選題即可過關。';
-        } else if (ch.feedback) {
+        } else if (final && ch.feedback) {
           const fb = ch.feedback(st, runtime.chalData, runtime.visited);
           runtime.feedbackMsg = fb || '';
           runtime.feedbackTone = fb ? 'err' : '';
+        } else if (!final && runtime.feedbackTone === 'err') {
+          // Don't leave a stale error on screen while things are still moving
+          runtime.feedbackMsg = '';
+          runtime.feedbackTone = '';
         }
       }
     }
 
-    renderTaskUI();
+    // Intermediate checks run every 150 ms: only re-render when something visible changed
+    // (re-building the option buttons that often could swallow a tap on iPad)
+    if (final || uiSignature() !== before) renderTaskUI();
+  }
+
+  let settleTimer = null;
+
+  function stopWaiting() {
+    if (settleTimer) {
+      clearInterval(settleTimer);
+      settleTimer = null;
+    }
+    runtime.waiting = false;
+  }
+
+  /**
+   * Called on every release / button action. Charges keep flowing for a while after a release
+   * (grounding a metal rod takes ~1.5 s), so judge again every 150 ms and give the final verdict
+   * once the whole apparatus has been still for 0.45 s (max 6 s).
+   */
+  function evaluateWhenSettled() {
+    if (runtime.collapsed) return;
+    stopWaiting();
+    runtime.waiting = true;
+    evaluateOnRelease({ final: false });
+    renderTaskUI(); // show the "⏳ waiting" line right away
+    const started = performance.now();
+    let ticks = 0;
+    settleTimer = setInterval(() => {
+      const st = ElectroLab.state;
+      if (runtime.collapsed) {
+        stopWaiting();
+        return;
+      }
+      if (st.dragTarget || st.draftWire) {
+        // A new gesture began: no verdict mid-drag; its own release restarts the wait
+        stopWaiting();
+        renderTaskUI();
+        return;
+      }
+      // Same signal as the "✓ 已達靜電平衡" chip, so the verdict appears exactly when the chip does.
+      // (≥ 2 ticks first, so motion started by this very release has a chance to register.)
+      ticks += 1;
+      if ((ticks >= 2 && ElectroLab.physics.isEquilibrium(st)) || performance.now() - started > 6000) {
+        stopWaiting();
+        evaluateOnRelease({ final: true });
+      } else {
+        evaluateOnRelease({ final: false });
+      }
+    }, 150);
   }
 
   function handleCheckSubmit() {
@@ -1150,6 +1262,8 @@
   }
 
   /* ==================== Rendering Task Card UI ==================== */
+
+  const WAITING_LI = '<li class="task-chk-item waiting"><span>⏳</span><span>電子還在移動，達到靜電平衡後自動判定…</span></li>';
 
   function renderTaskUI() {
     const visibleRecs = getVisibleRecords();
@@ -1214,15 +1328,18 @@
 
       if (step.chk && step.chk.length > 0) {
         els.chkList.classList.remove('hidden');
-        els.chkList.innerHTML = step.chk
-          .map((c) => {
-            const done = !!runtime.chkDone[c.id];
-            return (
-              '<li class="task-chk-item' + (done ? ' done' : '') + '">' +
-              '<span>' + (done ? '☑' : '☐') + '</span><span>' + c.label + '</span></li>'
-            );
-          })
-          .join('');
+        const allDone = step.chk.every((c) => runtime.chkDone[c.id]);
+        els.chkList.innerHTML =
+          step.chk
+            .map((c) => {
+              const done = !!runtime.chkDone[c.id];
+              return (
+                '<li class="task-chk-item' + (done ? ' done' : '') + '">' +
+                '<span>' + (done ? '☑' : '☐') + '</span><span>' + c.label + '</span></li>'
+              );
+            })
+            .join('') +
+          (runtime.waiting && !allDone ? WAITING_LI : '');
       } else {
         els.chkList.classList.add('hidden');
       }
@@ -1263,7 +1380,8 @@
         '<li class="task-chk-item' + (runtime.chalActionPassed ? ' done' : '') + '">' +
         '<span>' + (runtime.chalActionPassed ? '☑' : '☐') + '</span>' +
         '<span>' + (runtime.chalActionPassed ? '實作條件已達成（放開自動判定通過）' : '請動手操作，放開後將自動判定是否達標') + '</span>' +
-        '</li>';
+        '</li>' +
+        (runtime.waiting && !runtime.chalActionPassed ? WAITING_LI : '');
 
       // Show Conclusion Multi-Select Quiz ONLY after action goal is passed!
       els.predictBox.classList.toggle('hidden', !runtime.chalActionPassed);
@@ -1725,13 +1843,28 @@
       renderTaskUI();
     });
 
+    let unsavedSec = 0;
     setInterval(() => {
       if (!runtime.collapsed && document.visibilityState === 'visible') {
         const owner = currentOwner();
         store.learnSecByOwner[owner] = (store.learnSecByOwner[owner] || 0) + 1;
-        saveStore(store);
+        unsavedSec += 1;
+        if (unsavedSec >= 10) {
+          unsavedSec = 0;
+          saveStore(store);
+        }
       }
     }, 1000);
+    const flushLearnTime = () => {
+      if (unsavedSec > 0) {
+        unsavedSec = 0;
+        saveStore(store);
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushLearnTime();
+    });
+    window.addEventListener('pagehide', flushLearnTime);
 
     // URL hash direct open (#card1..#card5, #challenge1..#challenge5)
     const hash = (window.location.hash || '').toLowerCase();
@@ -1759,6 +1892,9 @@
   ElectroLab.tasks = {
     initTasks: initTasks,
     evaluateOnRelease: evaluateOnRelease,
+    evaluateWhenSettled: evaluateWhenSettled,
+    isPredictionLocked: isPredictionLocked,
+    isChargeHidden: isChargeHidden,
     collapseTaskCard: collapseTaskCard,
     expandTaskCard: expandTaskCard,
     getState: () => ({

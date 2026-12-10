@@ -213,6 +213,8 @@
     activeRodId: null,
 
     cloth: {
+      id: 'cloth',
+      type: 'cloth',
       active: true,
       material: 'silk',
       name: '絲絹',

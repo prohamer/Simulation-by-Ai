@@ -29,9 +29,15 @@
         for (const c of state.conductors) {
           c.y += dy;
           c.x = Math.max(85, Math.min(w - 85, c.x));
+          if (c.type === 'pithball') {
+            // The pendulum is driven by its pivot: move the pivot (and ball) with the bench too
+            c.pivotY += dy;
+            c.ballY += dy;
+          }
         }
         for (const r of state.rods) {
           r.y = Math.max(64, Math.min(state.benchY - 38, r.y + dy));
+          r.x = Math.max(r.width * 0.5 + 8, Math.min(w - r.width * 0.5 - 8, r.x));
         }
       }
       if (ElectroLab.sketch) {

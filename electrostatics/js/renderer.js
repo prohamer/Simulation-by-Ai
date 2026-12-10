@@ -285,8 +285,19 @@
     }
   }
 
+  function qHidden() {
+    return !!(ElectroLab.ui && ElectroLab.ui.isChargeHidden && ElectroLab.ui.isChargeHidden());
+  }
+
+  function fmtQ(q) {
+    if (qHidden()) return '?';
+    const cleanQ = Math.round(q * 10) / 10;
+    const qStr = Number.isInteger(cleanQ) ? String(cleanQ) : cleanQ.toFixed(1);
+    return cleanQ > 0 ? '+' + qStr : qStr;
+  }
+
   function drawConductorLabel(ctx, x, benchY, name, q, isSelected, theme) {
-    const qText = q > 0 ? '+' + q : String(q);
+    const qText = fmtQ(q);
     const fullText = name + ' (Q=' + qText + ')';
 
     ctx.save();
@@ -455,7 +466,7 @@
     }
 
     const v = ElectroLab.physics.getSpherePotential(sphere);
-    const showV = Math.abs(sphere.radius - 56) >= 2 || q !== 0;
+    const showV = !qHidden() && (Math.abs(sphere.radius - 56) >= 2 || q !== 0);
     const labelName = showV
       ? sphere.name + ' V=' + (v > 0 ? '+' : '') + v.toFixed(1)
       : sphere.name;
@@ -584,7 +595,7 @@
     }
 
     // Top shielding status pill above the cage dome
-    const qText = q > 0 ? '+' + q : String(q);
+    const qText = fmtQ(q);
     const shieldText = isGrounded
       ? '🛡️⏚ 接地雙向屏蔽 (E內=0, E外=0, Q=' + qText + ')'
       : '🛡️ 法拉第籠屏蔽 (E內=0, Q=' + qText + ')';
@@ -833,6 +844,16 @@
     ctx.lineWidth = 2.2;
     ctx.stroke();
 
+    // Selection outline (cloth can now be selected, re-charged, switched or removed)
+    if (state.selectedId === 'cloth') {
+      drawRoundedRect(ctx, left - 5, top - 5, cloth.width + 10, cloth.height + 10, isSilk ? 17 : 23);
+      ctx.strokeStyle = theme.sphereSelected;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     // Subtle texture lines
     ctx.save();
     drawRoundedRect(ctx, left, top, cloth.width, cloth.height, isSilk ? 14 : 20);
@@ -868,7 +889,7 @@
       }
     }
 
-    const qText = cloth.charge > 0 ? '+' + cloth.charge : String(cloth.charge);
+    const qText = fmtQ(cloth.charge);
     ctx.font = '700 12px "Noto Sans TC", sans-serif';
     ctx.fillStyle = theme.labelText;
     ctx.textAlign = 'center';
@@ -1149,7 +1170,7 @@
 
     // Label above rod
     const q = ElectroLab.physics.getCharge(rod);
-    const qText = q > 0 ? '+' + q : String(q);
+    const qText = fmtQ(q);
     const matTag = rod.isConductor ? ' [導體]' : ' [絕緣]';
     ctx.font = '700 11.5px "Noto Sans TC", sans-serif';
     ctx.fillStyle = theme.labelText;
