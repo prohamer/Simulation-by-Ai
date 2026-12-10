@@ -197,6 +197,64 @@
     return true;
   }
 
+  /** Proton slots whose x lies in [lo, hi]; if none (cloth only over the handle), the slot nearest to that range */
+  function insulatorSlotsInRange(rod, lo, hi) {
+    const idx = [];
+    rod.protons.forEach((p, i) => {
+      if (p.lx >= lo && p.lx <= hi) idx.push(i);
+    });
+    if (idx.length > 0) return idx;
+    let best = 0;
+    const mid = (lo + hi) * 0.5;
+    rod.protons.forEach((p, i) => {
+      if (Math.abs(p.lx - mid) < Math.abs(rod.protons[best].lx - mid)) best = i;
+    });
+    return [best];
+  }
+
+  /**
+   * Rubbing deposits an electron on the stretch of rod the cloth covers, on the slot that so far holds
+   * the FEWEST electrons — so the charge spreads over the rubbed part instead of piling up in one spot.
+   */
+  function insulatorDepositInRange(rod, lo, hi) {
+    const { counts } = getInsulatorSlotAssignment(rod);
+    const slots = insulatorSlotsInRange(rod, lo, hi);
+    const mid = (lo + hi) * 0.5;
+    let best = slots[0];
+    for (const i of slots) {
+      const better =
+        counts[i] < counts[best] ||
+        (counts[i] === counts[best] && Math.abs(rod.protons[i].lx - mid) < Math.abs(rod.protons[best].lx - mid));
+      if (better) best = i;
+    }
+    const p = rod.protons[best];
+    const k = counts[best]; // electrons already on this slot → small offsets keep them visibly apart
+    const offs = [[0, 0], [3.5, p.ly < 0 ? -1.5 : 1.5], [-3.5, p.ly < 0 ? -1.5 : 1.5], [3.5, 0], [-3.5, 0]];
+    const o = offs[Math.min(k, offs.length - 1)];
+    rod.electrons.push({ lx: p.lx + o[0], ly: p.ly + o[1], vx: 0, vy: 0, slotIdx: best });
+    syncInsulatorRodCharge(rod);
+  }
+
+  /** Rubbing takes an electron from the rubbed stretch, from the slot that still holds the MOST electrons */
+  function insulatorTakeInRange(rod, lo, hi) {
+    if (rod.electrons.length === 0) return false;
+    const { counts, owner } = getInsulatorSlotAssignment(rod);
+    const slots = insulatorSlotsInRange(rod, lo, hi).filter((i) => counts[i] > 0);
+    if (slots.length === 0) return false;
+    const mid = (lo + hi) * 0.5;
+    let best = slots[0];
+    for (const i of slots) {
+      const better =
+        counts[i] > counts[best] ||
+        (counts[i] === counts[best] && Math.abs(rod.protons[i].lx - mid) < Math.abs(rod.protons[best].lx - mid));
+      if (better) best = i;
+    }
+    const eIdx = owner.findIndex((o) => o === best);
+    rod.electrons.splice(eIdx, 1);
+    syncInsulatorRodCharge(rod);
+    return true;
+  }
+
   /** Local x on the rod's charged body closest to a world point */
   function getRodContactLx(rod, px) {
     return clamp(px - rod.x, -20, 76);
@@ -1045,9 +1103,11 @@
       // Direction follows the ROD material (textbook pairs: silk–glass → glass +, fur–plastic → plastic −).
       // A metal rod (conductor) is not charged by rubbing here.
       if (rod.isConductor) return;
+      // The stretch of the rod body the cloth actually covers (local x)
+      const lo = cloth.x - cloth.width * 0.5 - rod.x;
+      const hi = cloth.x + cloth.width * 0.5 - rod.x;
       if (rod.material !== 'plastic') {
-        if (rod.charge < 8 && rod.electrons.length > 4) {
-          removeElectronFromEntity(rod, cloth.x, cloth.y);
+        if (rod.charge < 8 && rod.electrons.length > 4 && insulatorTakeInRange(rod, lo, hi)) {
           cloth.electrons += 1;
           cloth.charge = cloth.protons - cloth.electrons;
           spawnFlowParticle(mx, rod.y, cloth.x, cloth.y);
@@ -1057,7 +1117,7 @@
         if (rod.charge > -8 && cloth.electrons > 4) {
           cloth.electrons -= 1;
           cloth.charge = cloth.protons - cloth.electrons;
-          addElectronToEntity(rod, cloth.x, rod.y);
+          insulatorDepositInRange(rod, lo, hi);
           spawnFlowParticle(cloth.x, cloth.y, mx, rod.y);
           spawnSparks(mx, my, 4);
         }

@@ -53,6 +53,37 @@
     ctx.restore();
   }
 
+  /**
+   * Draw exactly n identical charge symbols inside one column cell of a rod (w × h, centred on cx, cy).
+   * 1 → centre, 2 → stacked pair, 3+ → two columns × ceil(n/2) rows, shrinking to fit.
+   * The number of symbols drawn therefore always equals the net charge.
+   */
+  function drawChargeStack(ctx, cx, cy, n, sign, theme, cellW, cellH) {
+    if (n <= 0) return;
+    const isE = sign < 0;
+    if (n === 1) {
+      drawChargeDot(ctx, cx, cy, sign, 5.8, theme, isE);
+      return;
+    }
+    if (n === 2) {
+      drawChargeDot(ctx, cx, cy - 7.5, sign, 5.8, theme, isE);
+      drawChargeDot(ctx, cx, cy + 7.5, sign, 5.8, theme, isE);
+      return;
+    }
+    const rows = Math.ceil(n / 2);
+    const dy = cellH / rows;
+    const dx = cellW * 0.5;
+    const r = Math.max(2.4, Math.min(4.2, dy * 0.44, dx * 0.48));
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / 2);
+      const col = i % 2;
+      const lastSingle = col === 0 && i === n - 1; // odd count: centre the last one
+      const x = lastSingle ? cx : cx + (col === 0 ? -dx * 0.5 : dx * 0.5);
+      const y = cy - cellH * 0.5 + dy * (row + 0.5);
+      drawChargeDot(ctx, x, y, sign, r, theme, false);
+    }
+  }
+
   function drawArrow(ctx, x1, y1, x2, y2, color, label) {
     const angle = Math.atan2(y2 - y1, x2 - x1);
     const headLen = 9;
@@ -455,12 +486,13 @@
           drawChargeDot(ctx, x + Math.cos(negAng) * rSurface, y + Math.sin(negAng) * rSurface, -1, 7.2, theme, true);
           drawChargeDot(ctx, x + Math.cos(posAng) * rSurface, y + Math.sin(posAng) * rSurface, 1, 7.2, theme, false);
         }
-      } else if (q !== 0) {
+      } else if (Math.round(Math.abs(q)) > 0) {
         const sign = q > 0 ? 1 : -1;
-        const count = Math.min(10, Math.abs(q));
+        const count = Math.min(12, Math.round(Math.abs(q)));
+        const r = Math.min(7.2, ((Math.PI * rSurface) / count) * 0.8);
         for (let i = 0; i < count; i++) {
           const angle = (i / count) * Math.PI * 2;
-          drawChargeDot(ctx, x + Math.cos(angle) * rSurface, y + Math.sin(angle) * rSurface, sign, 7.2, theme, sign < 0);
+          drawChargeDot(ctx, x + Math.cos(angle) * rSurface, y + Math.sin(angle) * rSurface, sign, r, theme, sign < 0);
         }
       }
     }
@@ -584,9 +616,9 @@
           drawChargeDot(ctx, x + Math.cos(negAng) * rShell, y + Math.sin(negAng) * rShell, -1, 7, theme, true);
           drawChargeDot(ctx, x + Math.cos(posAng) * rShell, y + Math.sin(posAng) * rShell, 1, 7, theme, false);
         }
-      } else if (q !== 0) {
+      } else if (Math.round(Math.abs(q)) > 0) {
         const sign = q > 0 ? 1 : -1;
-        const count = Math.min(12, Math.abs(q));
+        const count = Math.min(12, Math.round(Math.abs(q)));
         for (let i = 0; i < count; i++) {
           const ang = (i / count) * Math.PI * 2;
           drawChargeDot(ctx, x + Math.cos(ang) * rShell, y + Math.sin(ang) * rShell, sign, 7, theme, sign < 0);
@@ -782,12 +814,20 @@
     } else {
       const qLeaf = scope.leafNetCharge;
       const qKnob = q - qLeaf;
-      if (qKnob !== 0) {
+      const knobCnt = Math.min(8, Math.round(Math.abs(qKnob)));
+      if (knobCnt > 0) {
         const sign = qKnob > 0 ? 1 : -1;
-        const cnt = Math.min(4, Math.abs(qKnob));
-        for (let i = 0; i < cnt; i++) {
-          const offset = (i - (cnt - 1) * 0.5) * 13;
-          drawChargeDot(ctx, x + offset, knobY, sign, 6.5, theme, sign < 0);
+        const perRow = knobCnt <= 4 ? knobCnt : Math.ceil(knobCnt / 2);
+        const rows = knobCnt <= 4 ? 1 : 2;
+        const r = rows === 1 ? 6.5 : 5;
+        const gap = rows === 1 ? 13 : 10.5;
+        for (let i = 0; i < knobCnt; i++) {
+          const row = Math.floor(i / perRow);
+          const inRow = row === rows - 1 ? knobCnt - perRow * (rows - 1) : perRow;
+          const k = i - row * perRow;
+          const offset = (k - (inRow - 1) * 0.5) * gap;
+          const yy = rows === 1 ? knobY : knobY + (row === 0 ? -5.5 : 5.5);
+          drawChargeDot(ctx, x + offset, yy, sign, r, theme, sign < 0);
         }
       }
       if (qLeaf !== 0) {
@@ -1099,9 +1139,9 @@
         }
       } else {
         const q = ElectroLab.physics.getCharge(rod);
-        if (q !== 0) {
+        const cnt = Math.min(12, Math.round(Math.abs(q)));
+        if (cnt > 0) {
           const sign = q > 0 ? 1 : -1;
-          const cnt = Math.min(8, Math.abs(q));
           const cols = Math.ceil(cnt / 2);
           for (let i = 0; i < cnt; i++) {
             const col = Math.floor(i / 2);
@@ -1156,14 +1196,9 @@
           if (net === 0) continue;
           const sign = net > 0 ? 1 : -1;
           const cx = rod.x - 14 + c * 16.5;
-          const absN = Math.min(2, Math.abs(net));
           const exShift = sign < 0 ? dx * 0.5 : 0;
-          if (absN === 1) {
-            drawChargeDot(ctx, cx + exShift, rod.y, sign, 5.8, theme, sign < 0);
-          } else {
-            drawChargeDot(ctx, cx + exShift, rod.y - 7.5, sign, 5.8, theme, sign < 0);
-            drawChargeDot(ctx, cx + exShift, rod.y + 7.5, sign, 5.8, theme, sign < 0);
-          }
+          // Draw EVERY net charge of this column (was capped at 2, hiding extra electrons)
+          drawChargeStack(ctx, cx + exShift, rod.y, Math.abs(net), sign, theme, 16.5, rod.height - 6);
         }
       }
     }
