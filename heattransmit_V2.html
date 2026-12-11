@@ -55,6 +55,7 @@ output{min-width:50px;text-align:right;font-variant-numeric:tabular-nums;font-si
 .mat-body .ctl{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
 .mat-body output{min-width:96px}
 .unit{font-size:12px;color:var(--muted);white-space:nowrap}
+input.num.tnum{width:58px}
 input.num{width:66px;font:inherit;font-size:12.5px;padding:1px 4px;border:1px solid var(--line);border-radius:5px;background:#fff}
 input.num:disabled{opacity:.5}
 button.mini{padding:1px 8px;font-size:12px}
@@ -126,6 +127,7 @@ select{font:inherit;font-size:13px;padding:1px 4px;border:1px solid var(--line);
       <button id="resetBtn">↺ 回復初始設定</button>
       <button id="srcSyncBtn" class="toggle s1" aria-pressed="false" title="同步 A、B 的溫控功率、溫控區位置與寬度">熱源同步：關</button>
       <button id="tSyncBtn" class="toggle s1" aria-pressed="false" title="同步 A、B 的目標溫度">溫控同步：關</button>
+      <button id="mSyncBtn" class="toggle" aria-pressed="false" title="讓 A、B 質量盡量相同（層數只能是整數，取最接近的組合）">質量同步：關</button>
       <button id="heatBtn" class="toggle s1" aria-pressed="false">停止溫控</button>
       <button id="sepBtn" class="s2" disabled>分開</button>
       <button id="helpBtn" class="icon" title="使用說明" aria-label="使用說明">？</button>
@@ -171,7 +173,7 @@ select{font:inherit;font-size:13px;padding:1px 4px;border:1px solid var(--line);
       </button>
       <div class="ctl-inline s1">
         <div class="grp"><label>功率</label><input type="range" data-k="P" min="0" max="3000" step="10"><output data-k="POut"></output></div>
-        <div class="grp"><label>目標溫度</label><input type="range" data-k="Tset" min="0" max="1000" step="1"><output data-k="TsetOut"></output></div>
+        <div class="grp"><label>目標溫度</label><input type="range" data-k="Tset" min="0" max="1000" step="1"><input type="number" class="num tnum" data-k="TsetNum" step="1" title="輸入後按 Enter 或點其他地方套用"><span class="unit" data-k="TsetUnit"></span></div>
       </div>
       <div class="ctl-inline s2">
         <div class="grp"><label>初溫</label><input type="range" data-k="init" min="0" max="1000" step="1"><output data-k="initOut"></output>
@@ -214,6 +216,7 @@ select{font:inherit;font-size:13px;padding:1px 4px;border:1px solid var(--line);
       <ul>
         <li><b>材質</b>：內建導熱係數、密度與比熱；手動修改任一數值會變成「自訂」。</li>
         <li><b>高度（質量）</b>：每顆粒子代表 1 cm³ 小方塊，層數越多質量越大。同功率加熱時，質量大的升溫較慢（Q = msΔT）。</li>
+        <li><b>質量同步</b>：讓 A、B 質量盡量相同。層數只能是整數，所以會取最接近的組合，按鈕上會顯示剩下的質量差（%）。密度差太多時，會連目前這塊的層數一起調整。</li>
         <li><b>熱散失 h</b>：按「絕熱」時 h = 0；再按一次恢復原本的值，也可直接輸入數字（W/m²·K）。</li>
       </ul>
     </section>
@@ -326,7 +329,7 @@ const DEFAULT_ADV = { unit: 'K', ambient: 300, speed: 20, bonds: true, contactMo
 
 /* ================= 狀態 ================= */
 const S = Object.assign({
-  scene: 1, running: false, heating: true, srcSync: false, tSync: false,
+  scene: 1, running: false, heating: true, srcSync: false, tSync: false, mSync: false,
   simTime: 0, contact: false, gapFrac: 1, anim: null, base: null, snapshot: null,
   chartTab: 'x', peakFlux: 0, eq: null, init: [300, 300], mat: clone(DEFAULT_MAT)
 }, clone(DEFAULT_ADV));
@@ -985,8 +988,10 @@ function renderMat(m, skip) {
   if (skip !== 'P') q.P.value = s.P;
   q.POut.textContent = `${s.P} W`;
   if (skip !== 'Tset') q.Tset.value = s.Tset;
-  q.TsetOut.textContent = fmtT(s.Tset);
-  q.P.disabled = q.Tset.disabled = !S.heating;
+  if (skip !== 'TsetNum') q.TsetNum.value = Math.round(toDisp(s.Tset));
+  q.TsetNum.min = Math.ceil(toDisp(0)); q.TsetNum.max = Math.floor(toDisp(T_MAX));
+  q.TsetUnit.textContent = UNIT_SYM[S.unit];
+  q.P.disabled = q.Tset.disabled = false;   // 停止溫控或暫停時仍可預先調整
   if (skip !== 'init') q.init.value = S.init[m];
   q.initOut.textContent = fmtT(S.init[m]);
   q.init.disabled = q.apply.disabled = S.contact || !!S.anim;
@@ -1027,6 +1032,14 @@ cards.forEach((q, m) => {
     if (S.tSync) { S.mat[1 - m].Tset = s().Tset; renderMat(1 - m); }
     renderMat(m, 'Tset');
   });
+  q.TsetNum.addEventListener('change', e => {           // 按 Enter 或離開輸入框時套用（依目前溫標換算）
+    const v = parseFloat(e.target.value);
+    if (Number.isFinite(v)) {
+      s().Tset = Math.round(Math.max(0, Math.min(T_MAX, fromDisp(v))) * 100) / 100;
+      if (S.tSync) S.mat[1 - m].Tset = s().Tset;
+    }
+    renderMat(0); renderMat(1); dirty = true;
+  });
   q.init.addEventListener('input', e => { S.init[m] = +e.target.value; renderMat(m, 'init'); });
   q.apply.addEventListener('click', () => {
     fillMaterial(m, S.init[m]);
@@ -1036,7 +1049,8 @@ cards.forEach((q, m) => {
     const key = e.target.value, d = MATERIALS[key];
     s().key = key;
     if (d.k) { s().k = d.k; s().rho = d.rho; s().c = d.c; }
-    onParams(true); renderMat(m);
+    if (S.mSync) syncMass(m, false);
+    onParams(true); renderAll();
   });
   q.cond.addEventListener('input', e => {
     s().k = kFromSlider(+e.target.value); s().key = 'custom';
@@ -1046,6 +1060,7 @@ cards.forEach((q, m) => {
     const v = parseFloat(e.target.value);
     if (!(v > 0)) return;
     s().rho = Math.min(30, v); s().key = 'custom';
+    if (S.mSync) { syncMass(m, true); renderMat(1 - m); renderButtons(); }
     onParams(true); renderMat(m, 'rho');
   });
   q.cs.addEventListener('input', e => {
@@ -1056,8 +1071,9 @@ cards.forEach((q, m) => {
   });
   q.rows.addEventListener('input', e => {
     resizeRows(m, +e.target.value);
+    if (S.mSync) syncMass(m, true);
     if (S.scene === 2 && !S.contact) takeSnapshot();
-    onParams(true); renderMat(m);
+    onParams(true); renderMat(0); renderMat(1); renderButtons();
   });
   q.adia.addEventListener('click', () => {
     if (s().h === 0) s().h = s().hPrev || 10;
@@ -1088,6 +1104,7 @@ function renderButtons() {
   const set = (id, on, txt) => { const b = $(id); b.textContent = txt; b.setAttribute('aria-pressed', on); };
   set('#srcSyncBtn', S.srcSync, `熱源同步：${S.srcSync ? '開' : '關'}`);
   set('#tSyncBtn', S.tSync, `溫控同步：${S.tSync ? '開' : '關'}`);
+  set('#mSyncBtn', S.mSync, S.mSync ? `質量同步：開（差 ${(massMismatch() * 100).toFixed(1)}%）` : '質量同步：關');
   set('#heatBtn', !S.heating, S.heating ? '停止溫控' : '開始溫控');
   $('#sepBtn').disabled = !S.contact || !!S.anim;
   $$('#sceneSeg button').forEach(b => b.classList.toggle('on', +b.dataset.s === S.scene));
@@ -1098,6 +1115,24 @@ function renderButtons() {
 }
 function renderAll() { renderMat(0); renderMat(1); renderButtons(); renderAdv(); dirty = true; lastUI = 0; }
 
+/* 質量同步：層數只能是整數，所以取質量最接近的層數組合
+   keepFrom = true：保留使用者剛調整的那塊，只調另一塊；false：必要時兩塊一起調 */
+function massMismatch() { const a = massOf(0), b = massOf(1); return Math.abs(a - b) / Math.max(a, b); }
+function syncMass(from, keepFrom) {
+  const o = 1 - from, pf = S.mat[from].rho, po = S.mat[o].rho;
+  const mis = (rf, ro) => Math.abs(rf * pf - ro * po) / Math.max(rf * pf, ro * po);
+  const bestFor = rf => { let b = MIN_ROWS; for (let r = MIN_ROWS; r <= MAX_ROWS; r++) if (mis(rf, r) < mis(rf, b)) b = r; return b; };
+  let rf = S.mat[from].rows, ro = bestFor(rf);
+  if (!keepFrom && mis(rf, ro) > 0.05) {
+    let best = [rf, ro], score = Infinity;
+    for (let a = MIN_ROWS; a <= MAX_ROWS; a++) {
+      const b = bestFor(a), sc = mis(a, b) + 0.002 * Math.abs(a - rf);
+      if (sc < score) { score = sc; best = [a, b]; }
+    }
+    [rf, ro] = best;
+  }
+  resizeRows(from, rf); resizeRows(o, ro);
+}
 function takeSnapshot() { S.snapshot = { E: E.slice(), rows: [S.mat[0].rows, S.mat[1].rows] }; }
 function restoreSnapshot() {
   if (!S.snapshot) return;
@@ -1110,7 +1145,7 @@ function restoreSnapshot() {
   renderAll();
 }
 function fullReset() {
-  S.running = false; S.heating = true; S.srcSync = false; S.tSync = false;
+  S.running = false; S.heating = true; S.srcSync = false; S.tSync = false; S.mSync = false;
   S.mat = clone(DEFAULT_MAT);
   E.fill(S.ambient); Qsup[0] = Qsup[1] = 0;
   S.simTime = 0; simDebt = 0;
@@ -1155,6 +1190,11 @@ $('#srcSyncBtn').addEventListener('click', () => {
   S.srcSync = !S.srcSync;
   if (S.srcSync) { S.mat[1].P = S.mat[0].P; S.mat[1].zone = S.mat[0].zone.slice(); updateZones(); }
   renderMat(1); renderButtons();
+});
+$('#mSyncBtn').addEventListener('click', () => {
+  S.mSync = !S.mSync;
+  if (S.mSync) { syncMass(0, false); if (S.scene === 2 && !S.contact) takeSnapshot(); onParams(true); }
+  renderAll();
 });
 $('#tSyncBtn').addEventListener('click', () => {
   S.tSync = !S.tSync;
