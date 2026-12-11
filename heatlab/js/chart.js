@@ -1,5 +1,5 @@
 /* ==========================================================================
-   即時高解析度曲線圖繪製器（T–t 熱平衡圖、ΔT–t 實驗 5·2 關係圖）
+   即時高解析度曲線圖繪製器（T–t 熱平衡圖、ΔT–t 比熱關係圖）
    ========================================================================== */
 
 (function (global) {
@@ -244,31 +244,12 @@
 
     drawAxes(ctx, pad, plotW, plotH, xMax, yMin, yMax, '經過時間 (分)', '溫度 (°C)', colors, xMax > 12 ? 2 : 1, 20);
 
-    // 繪製理論熱平衡虛線（絕熱且未被任務卡隱藏時顯示）
-    if (s1.insulated && !state.hideTheoryLine) {
-      const eqY = toY(s1.eqTempTheory);
-      ctx.save();
-      ctx.strokeStyle = colors.eq;
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(pad.left, eqY);
-      ctx.lineTo(pad.left + plotW, eqY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = colors.eq;
-      ctx.font = '700 11px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`熱平衡 T = ${s1.eqTempTheory.toFixed(1)}°C`, pad.left + plotW - 4, eqY - 4);
-      ctx.restore();
-    }
+    // 不預先顯示理論平衡溫度線，讓使用者透過曲線收斂與點擊讀值自行觀察
 
     // 繪製歷史曲線
     const hist = s1.history;
     if (hist.length >= 2) {
-      // A 線（紅）與 B 線（藍），達平衡段落畫成綠色（呼應圖 5-6）
+      // A 線（紅）與 B 線（藍），達平衡段落畫成綠色
       for (let i = 1; i < hist.length; i++) {
         const p0 = hist[i - 1];
         const p1 = hist[i];
@@ -353,25 +334,7 @@
 
     drawAxes(ctx, pad, plotW, plotH, xMax, yMin, yMax, '經過時間 (分)', '溫度 (°C)', colors, xStep, 20);
 
-    // 理論平衡線（未被任務卡隱藏時顯示）
-    if (!state.hideTheoryLine) {
-      const eqY = toY(s2.eqTempTheory);
-      ctx.save();
-      ctx.strokeStyle = colors.eq;
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(pad.left, eqY);
-      ctx.lineTo(pad.left + plotW, eqY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = colors.eq;
-      ctx.font = '700 11px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`平衡溫度 T = ${s2.eqTempTheory.toFixed(1)}°C`, pad.left + plotW - 4, eqY - 4);
-      ctx.restore();
-    }
+    // 不預先顯示理論平衡線，讓使用者觀察曲線收斂並自行點擊查詢數值
 
     const hist = s2.history;
     if (s2.submode === 'solid-liquid') {

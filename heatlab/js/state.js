@@ -1,5 +1,5 @@
 /* ==========================================================================
-   模擬狀態管理與課本預設情境
+   模擬狀態管理與快速預設情境
    ========================================================================== */
 
 (function (global) {
@@ -9,7 +9,7 @@
 
   function createSolidContactState() {
     return {
-      layout: 'vertical', // 'vertical' (圖 5-6) | 'horizontal'
+      layout: 'vertical', // 'vertical' | 'horizontal'
       insulated: true,
       isContact: false,
       contactAnim: 0, // 0 = 分開, 1 = 緊密接觸
@@ -63,12 +63,12 @@
         { label: '固體 2', color: '#10b981', material: 'iron', mass: 100, initTemp: 0, temp: 0, dropped: false, animProgress: 0 },
         { label: '固體 3', color: '#a855f7', material: 'copper', mass: 100, initTemp: 0, temp: 0, dropped: false, animProgress: 0 }
       ],
-      // 子模式 B：多杯水混合（預設對應例題 5-1：甲 10°C, 乙 20°C, 丙 80°C -> 平衡 60°C）
+      // 子模式 B：外杯＋內杯隔水熱平衡（不混合；cups[0]=下方外杯，cups[1..2]=上方內杯）
       cupCount: 3,
       cups: [
-        { label: '甲杯', color: '#3b82f6', mass: 50, initTemp: 10, temp: 10 },
-        { label: '乙杯', color: '#10b981', mass: 50, initTemp: 20, temp: 20 },
-        { label: '丙杯', color: '#ef4444', mass: 225, initTemp: 80, temp: 80 }
+        { label: '外杯', color: '#ef4444', mass: 225, initTemp: 80, temp: 80, dropped: true, animProgress: 1 },
+        { label: '內杯 1', color: '#3b82f6', mass: 50, initTemp: 10, temp: 10, dropped: false, animProgress: 0 },
+        { label: '內杯 2', color: '#10b981', mass: 50, initTemp: 20, temp: 20, dropped: false, animProgress: 0 }
       ],
       history: []
     };
@@ -91,7 +91,7 @@
   function createSpecificHeatState() {
     return {
       beakerCount: 1, // 1 | 2
-      power: 500, // cal/min (100g 水每分上升 5°C，5 分鐘 ΔT=25°C，完全符合課本圖 5-8)
+      power: 500, // cal/min (100g 水每分上升 5°C，5 分鐘 ΔT=25°C)
       initTemp: 25,
       stirring: true,
       heating: false,
@@ -191,6 +191,8 @@
     }
     for (let i = 0; i < s2.cups.length; i++) {
       s2.cups[i].temp = s2.cups[i].initTemp;
+      s2.cups[i].dropped = (i === 0);
+      s2.cups[i].animProgress = (i === 0) ? 1 : 0;
     }
     s2.eqTempTheory = computeS2Theory(s2);
     if (s2.submode === 'solid-liquid') {
@@ -210,7 +212,8 @@
         c0: s2.cups[0].initTemp,
         c1: s2.cups[1].initTemp,
         c2: s2.cups[2].initTemp,
-        anim: 0,
+        d1: false, d2: false,
+        a1: 0, a2: 0,
         heat: 0
       }];
     }
@@ -309,18 +312,20 @@
       } else {
         const cKeys = ['c0', 'c1', 'c2'];
         const cups = st.s2.cups.map((c, idx) => Object.assign({}, c, {
-          temp: smp[cKeys[idx]] !== undefined ? smp[cKeys[idx]] : c.initTemp
+          temp: smp[cKeys[idx]] !== undefined ? smp[cKeys[idx]] : c.initTemp,
+          dropped: idx === 0 ? true : (smp[`d${idx}`] !== undefined ? smp[`d${idx}`] : (smp.t > 0)),
+          animProgress: idx === 0 ? 1 : (smp[`a${idx}`] !== undefined ? smp[`a${idx}`] : (smp.t > 0 ? 1 : 0))
         }));
-        let maxDiff = 0;
-        for (let i = 0; i < st.s2.cupCount; i++) {
-          maxDiff = Math.max(maxDiff, Math.abs(cups[i].temp - st.s2.eqTempTheory));
+        let allEq = true;
+        for (let i = 1; i < st.s2.cupCount; i++) {
+          if (!cups[i].dropped || Math.abs(cups[i].temp - cups[0].temp) >= 0.35) allEq = false;
         }
         return Object.assign({}, st, {
           s2: Object.assign({}, st.s2, {
             time: smp.t,
             started: smp.t > 0,
-            animProgress: smp.anim !== undefined ? smp.anim : (smp.t > 0 ? 1 : 0),
-            reachedEq: smp.t > 0 && maxDiff < 0.35,
+            reachedEq: smp.t > 0 && allEq,
+            heatTransferred: smp.heat || 0,
             cups
           })
         });

@@ -1,5 +1,9 @@
 /* ==========================================================================
-   互動實驗畫布渲染器（巨觀熱感 / 微觀粒子、拖曳方塊、固液投入、酒精燈加熱）
+   互動實驗畫布渲染器
+   - 巨觀熱感 / 微觀粒子（粒子縮小 50%、定溫原地振動、溫差位置驅動流線對流）
+   - 場景 1：固體接觸拖曳
+   - 場景 2：1~3 個固體投入液體 / 外杯＋內杯隔水熱平衡（不混合）
+   - 場景 3：酒精燈穩定加熱與攪拌對照
    ========================================================================== */
 
 (function (global) {
@@ -11,8 +15,139 @@
   const hitboxes = {
     s1BlockA: null,
     s1BlockB: null,
-    s2Solids: []
+    s2Solids: [],
+    s2InnerCups: []
   };
+
+  /* ================= 真實 2D 液體粒子對流與熱振動系統 ================= */
+  const liquidFields = {};
+  let lastFieldClock = 0;
+
+  function getLiquidField(key, count) {
+    if (!liquidFields[key] || liquidFields[key].length !== count) {
+      const pts = [];
+      // 使用規則微擾網格初始化，定溫時像固體一樣均勻分布、原地熱振動
+      const cols = Math.max(4, Math.round(Math.sqrt(count * 1.25)));
+      const rows = Math.max(3, Math.ceil(count / cols));
+      let idx = 0;
+      for (let r = 0; r < rows && idx < count; r++) {
+        for (let c = 0; c < cols && idx < count; c++) {
+          const jitterU = (Math.sin(idx * 12.9898) * 43758.5453) % 1;
+          const jitterV = (Math.sin(idx * 78.233) * 43758.5453) % 1;
+          const u = clamp((c + 0.5 + (Math.abs(jitterU) - 0.5) * 0.45) / cols, 0.06, 0.94);
+          const v = clamp((r + 0.5 + (Math.abs(jitterV) - 0.5) * 0.45) / rows, 0.06, 0.94);
+          pts.push({ u, v, phase: idx * 2.17 });
+          idx++;
+        }
+      }
+      liquidFields[key] = pts;
+    }
+    return liquidFields[key];
+  }
+
+  /**
+   * 更新並繪製容器內的液體微觀粒子：
+   * - 無顯著溫差時：粒子原地進行與溫度成正比的微觀熱振動（與固體定溫行為一致）
+   * - 有溫差熱源（投入固體、隔水杯壁、底部火源）時：依每個熱源位置 (u, dT) 疊加不可壓縮流線對流
+   *   * 熱源 (dT > 0)：熱源處上升、頂部向兩側散開、側壁下沉回流
+   *   * 冷源 (dT < 0)：冷源處下沉、底部向兩側散開、側壁上升回流
+   *   * 側壁包覆熱源 (mode === 'walls')：外杯加熱/冷卻內杯時，沿內杯兩側壁上升或下沉、中央回流
+   */
+  function drawLiquidParticles(ctx, fieldKey, count, x, y, w, h, liquidTemp, sources, dtAnim, clock, isMicro) {
+    if (!isMicro || h < 12 || w < 12) return;
+    const pts = getLiquidField(fieldKey, count);
+    const activeSources = (sources || []).filter((s) => Math.abs(s.dT) >= 0.35);
+
+    // 若時間在走動（非暫停／非快照）且有主動溫差源，推進對流位置
+    if (dtAnim > 0 && activeSources.length > 0) {
+      const stepDt = Math.min(dtAnim, 0.05);
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        let vu = 0;
+        let vv = 0;
+
+        for (let k = 0; k < activeSources.length; k++) {
+          const src = activeSources[k];
+          const strength = clamp(src.dT / 42, -1, 1) * (src.gain || 0.24);
+
+          if (src.mode === 'walls') {
+            // 外杯從兩側壁傳熱給內杯：dT > 0 表示外壁較熱 → 側壁上升、中央下沉
+            const us = 0.5;
+            const s = -strength; // 中央下沉等同於中央冷源
+            if (p.u < us) {
+              const frac = clamp(p.u / us, 0.01, 0.99);
+              vu += -s * Math.sin(Math.PI * frac) * Math.PI * Math.cos(Math.PI * p.v);
+              vv += s * (Math.PI / us) * Math.cos(Math.PI * frac) * Math.sin(Math.PI * p.v);
+            } else {
+              const frac = clamp((p.u - us) / (1 - us), 0.01, 0.99);
+              vu += s * Math.sin(Math.PI * frac) * Math.PI * Math.cos(Math.PI * p.v);
+              vv += -s * (Math.PI / (1 - us)) * Math.cos(Math.PI * frac) * Math.sin(Math.PI * p.v);
+            }
+          } else {
+            // 局部點／方塊熱源位於水平位置 us (0.12 ~ 0.88)
+            const us = clamp(src.u, 0.14, 0.86);
+            const s = strength;
+            // 權重隨水平距離衰減，讓多固體（一熱一冷）各自主導周圍流場
+            const weight = activeSources.length === 1 ? 1 : (1 / (0.35 + Math.abs(p.u - us) * 2.2));
+            if (p.u < us) {
+              const frac = clamp(p.u / us, 0.01, 0.99);
+              vu += weight * (-s * Math.sin(Math.PI * frac) * Math.PI * Math.cos(Math.PI * p.v));
+              vv += weight * (s * (Math.PI / Math.max(0.25, us)) * Math.cos(Math.PI * frac) * Math.sin(Math.PI * p.v));
+            } else {
+              const frac = clamp((p.u - us) / (1 - us), 0.01, 0.99);
+              vu += weight * (s * Math.sin(Math.PI * frac) * Math.PI * Math.cos(Math.PI * p.v));
+              vv += weight * (-s * (Math.PI / Math.max(0.25, 1 - us)) * Math.cos(Math.PI * frac) * Math.sin(Math.PI * p.v));
+            }
+          }
+        }
+
+        // 限速避免極端溫差過快跳躍
+        const mag = Math.hypot(vu, vv);
+        const maxSpeed = 0.52;
+        if (mag > maxSpeed) {
+          vu = (vu / mag) * maxSpeed;
+          vv = (vv / mag) * maxSpeed;
+        }
+        p.u = clamp(p.u + vu * stepDt, 0.05, 0.95);
+        p.v = clamp(p.v + vv * stepDt, 0.05, 0.95);
+      }
+    }
+
+    // 繪製縮小 50% 的液體微觀粒子（半徑 ~2.0 px），並依局部熱源呈現細微溫度色差與熱振動
+    const baseAmp = 0.35 + clamp((liquidTemp + 10) / 110, 0, 1) * 2.5;
+    const baseFreq = 6 + clamp((liquidTemp + 10) / 110, 0, 1) * 14;
+
+    ctx.save();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      let localT = liquidTemp;
+      for (let k = 0; k < activeSources.length; k++) {
+        const src = activeSources[k];
+        if (src.mode === 'walls') {
+          const wallNear = Math.max(0, Math.abs(p.u - 0.5) * 2 - 0.35);
+          localT += src.dT * wallNear * 0.45;
+        } else {
+          const dist = Math.hypot(p.u - src.u, (p.v - (src.v || 0.72)) * 0.9);
+          const infl = Math.exp(-dist * dist * 11);
+          localT += src.dT * infl * 0.55;
+        }
+      }
+
+      const amp = 0.35 + clamp((localT + 10) / 110, 0, 1) * 2.5;
+      const freq = 6 + clamp((localT + 10) / 110, 0, 1) * 14;
+      const jx = Math.sin(clock * freq + p.phase) * amp;
+      const jy = Math.cos(clock * freq * 1.11 + p.phase * 1.37) * amp;
+
+      const px = x + 6 + p.u * (w - 12) + jx;
+      const py = y + 6 + p.v * (h - 12) + jy;
+
+      ctx.fillStyle = tempToColor(localT);
+      ctx.beginPath();
+      ctx.arc(px, py, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 
   function setupCanvas(canvas) {
     const rect = canvas.getBoundingClientRect();
@@ -37,7 +172,7 @@
       benchLine: isDark ? '#334155' : '#cbd5e1',
       text: isDark ? '#f1f5f9' : '#0f172a',
       muted: isDark ? '#94a3b8' : '#64748b',
-      glassStroke: isDark ? 'rgba(226, 232, 240, 0.55)' : 'rgba(71, 85, 105, 0.55)',
+      glassStroke: isDark ? 'rgba(226, 232, 240, 0.65)' : 'rgba(71, 85, 105, 0.62)',
       glassFill: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(255, 255, 255, 0.45)',
       metalStand: isDark ? '#64748b' : '#475569'
     };
@@ -69,16 +204,16 @@
       const alpha = Math.sin(((i / count + pulse) % 1) * Math.PI) * clamp(intensity, 0.25, 1);
       ctx.strokeStyle = `rgba(251, 146, 60, ${alpha.toFixed(2)})`;
       ctx.fillStyle = `rgba(251, 146, 60, ${alpha.toFixed(2)})`;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(offset - 10, 0);
-      ctx.lineTo(offset + 6, 0);
+      ctx.moveTo(offset - 8, 0);
+      ctx.lineTo(offset + 5, 0);
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.moveTo(offset + 10, 0);
-      ctx.lineTo(offset + 2, -5.5);
-      ctx.lineTo(offset + 2, 5.5);
+      ctx.moveTo(offset + 9, 0);
+      ctx.lineTo(offset + 2, -4.8);
+      ctx.lineTo(offset + 2, 4.8);
       ctx.closePath();
       ctx.fill();
     }
@@ -86,7 +221,7 @@
   }
 
   /**
-   * 繪製固體方塊（支援巨觀熱感與微觀粒子振動模式）
+   * 繪製固體方塊（粒子縮小 50%：半徑 2.1px，細密晶格振動）
    */
   function drawSolidBlock(ctx, rect, block, label, isMicro, clock, isEq, showTempLabels) {
     const { x, y, w, h } = rect;
@@ -94,14 +229,13 @@
     const col = tempToColor(block.temp);
 
     ctx.save();
-    // 陰影
     ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
     ctx.shadowBlur = 12;
     ctx.shadowOffsetY = 4;
 
-    roundRect(ctx, x, y, w, h, 12);
+    roundRect(ctx, x, y, w, h, 10);
     if (isMicro) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
       ctx.fill();
     } else {
       const grad = ctx.createLinearGradient(x, y, x, y + h);
@@ -116,13 +250,13 @@
     ctx.strokeStyle = isEq ? '#10b981' : 'rgba(255, 255, 255, 0.45)';
     ctx.stroke();
 
-    // 微觀粒子晶格振動
+    // 微觀粒子晶格振動（粒子半徑縮小 50% 至 2.1px）
     if (isMicro) {
-      const cols = Math.max(4, Math.floor(w / 24));
-      const rows = Math.max(3, Math.floor(h / 24));
+      const cols = Math.max(5, Math.floor(w / 13));
+      const rows = Math.max(4, Math.floor(h / 13));
       const stepX = w / (cols + 1);
       const stepY = h / (rows + 1);
-      const amp = 0.7 + clamp((block.temp + 10) / 110, 0, 1) * 5.2;
+      const amp = 0.35 + clamp((block.temp + 10) / 110, 0, 1) * 2.6;
       const freq = 6 + clamp((block.temp + 10) / 110, 0, 1) * 14;
 
       ctx.fillStyle = col;
@@ -132,7 +266,7 @@
           const jx = Math.sin(clock * freq + seed) * amp;
           const jy = Math.cos(clock * freq * 1.13 + seed * 1.4) * amp;
           ctx.beginPath();
-          ctx.arc(x + c * stepX + jx, y + r * stepY + jy, 4.4, 0, Math.PI * 2);
+          ctx.arc(x + c * stepX + jx, y + r * stepY + jy, 2.1, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -140,7 +274,7 @@
 
     // 標籤與即時溫度
     if (showTempLabels) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.62)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.66)';
       roundRect(ctx, x + w / 2 - 58, y + h / 2 - 22, 116, 44, 8);
       ctx.fill();
 
@@ -163,7 +297,6 @@
     const isMicro = state.viewMode === 'micro';
     const isEq = s1.isContact && Math.abs(s1.blockA.temp - s1.blockB.temp) < 0.35;
 
-    // 實驗桌面
     const floorY = h - 78;
     ctx.fillStyle = pal.bench;
     ctx.fillRect(0, floorY, w, h - floorY);
@@ -174,7 +307,6 @@
     ctx.lineTo(w, floorY);
     ctx.stroke();
 
-    // 絕熱罩框線示意
     if (s1.insulated) {
       ctx.save();
       ctx.strokeStyle = pal.isDark ? 'rgba(52, 211, 153, 0.28)' : 'rgba(16, 185, 129, 0.32)';
@@ -190,13 +322,11 @@
       ctx.restore();
     }
 
-    // 依質量計算方塊大小
     const scaleA = 0.8 + (s1.blockA.mass / 500) * 0.45;
     const scaleB = 0.8 + (s1.blockB.mass / 500) * 0.45;
 
     let rectA, rectB;
     const cx = w / 2;
-    const cy = floorY - 125;
 
     if (s1.layout === 'vertical') {
       const wA = 165 * scaleA;
@@ -245,7 +375,6 @@
     drawSolidBlock(ctx, rectB, s1.blockB, 'B', isMicro, state.animClock, isEq, state.showTempLabels);
     drawSolidBlock(ctx, rectA, s1.blockA, 'A', isMicro, state.animClock, isEq, state.showTempLabels);
 
-    // 接觸面熱梯度光暈與熱流箭頭
     if (s1.contactAnim > 0.85 && state.showHeatArrows && !isEq) {
       const diff = s1.blockA.temp - s1.blockB.temp;
       const intensity = clamp(Math.abs(diff) / 40, 0.2, 1);
@@ -269,7 +398,6 @@
       }
     }
 
-    // 提示標籤
     ctx.save();
     ctx.textAlign = 'center';
     ctx.font = '600 12px "Noto Sans TC", sans-serif';
@@ -287,47 +415,50 @@
     ctx.restore();
   }
 
-  /* ================= 場景 2：固液接觸與液體混合 ================= */
-  function drawBeaker(ctx, x, y, w, h, liquidFrac, liquidTemp, label, pal, isMicro, clock) {
+  /* ================= 通用燒杯繪製（支援真實位置對流粒子） ================= */
+  function drawBeaker(ctx, x, y, w, h, liquidFrac, liquidTemp, label, pal, isMicro, clock, fieldOpts) {
     ctx.save();
     if (liquidFrac > 0.01) {
       const liqH = h * clamp(liquidFrac, 0.04, 0.88);
       const liqY = y + h - liqH;
 
-      // 液體
       const grad = ctx.createLinearGradient(x, liqY, x, y + h);
-      grad.addColorStop(0, tempToColor(liquidTemp, isMicro ? 0.25 : 0.72));
-      grad.addColorStop(1, tempToColor(liquidTemp, isMicro ? 0.35 : 0.88));
+      grad.addColorStop(0, tempToColor(liquidTemp, isMicro ? 0.16 : 0.72));
+      grad.addColorStop(1, tempToColor(liquidTemp, isMicro ? 0.24 : 0.88));
       ctx.fillStyle = grad;
       roundRect(ctx, x + 4, liqY, w - 8, liqH - 3, [0, 0, 10, 10]);
       ctx.fill();
 
       // 水面波紋
       ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(x + 6, liqY);
       ctx.lineTo(x + w - 6, liqY);
       ctx.stroke();
 
-      // 微觀液體粒子
-      if (isMicro) {
-        const count = 26;
-        const speed = 0.6 + clamp((liquidTemp + 10) / 110, 0, 1) * 2.2;
-        ctx.fillStyle = tempToColor(liquidTemp);
-        for (let i = 0; i < count; i++) {
-          const px = x + 16 + ((Math.sin(i * 12.7 + clock * speed * 1.1) * 0.5 + 0.5) * (w - 32));
-          const py = liqY + 12 + ((Math.cos(i * 19.3 + clock * speed * 0.9) * 0.5 + 0.5) * Math.max(10, liqH - 24));
-          ctx.beginPath();
-          ctx.arc(px, py, 3.8, 0, Math.PI * 2);
-          ctx.fill();
-        }
+      // 微觀液體粒子（縮小 50%、定溫原地熱振動、溫差驅動對流）
+      if (isMicro && fieldOpts) {
+        drawLiquidParticles(
+          ctx,
+          fieldOpts.key,
+          fieldOpts.count || 72,
+          x + 4,
+          liqY,
+          w - 8,
+          liqH - 3,
+          liquidTemp,
+          fieldOpts.sources || [],
+          fieldOpts.dtAnim || 0,
+          clock,
+          true
+        );
       }
     }
 
     // 燒杯玻璃外框
     ctx.strokeStyle = pal.glassStroke;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x, y + h - 10);
@@ -339,11 +470,11 @@
 
     // 刻度線
     ctx.strokeStyle = pal.glassStroke;
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     for (let k = 1; k <= 4; k++) {
       const ty = y + h - (h * 0.18 * k);
       ctx.beginPath();
-      ctx.moveTo(x + w - 14, ty);
+      ctx.moveTo(x + w - 12, ty);
       ctx.lineTo(x + w - 4, ty);
       ctx.stroke();
     }
@@ -357,7 +488,8 @@
     ctx.restore();
   }
 
-  function renderScenario2(ctx, w, h, state, pal) {
+  /* ================= 場景 2：固液接觸 & 外杯內杯隔水熱平衡 ================= */
+  function renderScenario2(ctx, w, h, state, pal, dtAnim) {
     const s2 = state.s2;
     const isMicro = state.viewMode === 'micro';
     const floorY = h - 78;
@@ -380,23 +512,38 @@
       const bkX = cx - bkW / 2;
       const bkY = floorY - bkH - 6;
 
-      // 依已入水固體數微微抬升液面（排開體積示意）
       let displaced = 0;
+      const spacing = n === 3 ? 74 : n === 2 ? 84 : 0;
+      const startX = cx - ((n - 1) * spacing) / 2;
+
+      // 蒐集已投入固體作為液體的局部對流熱／冷源
+      const convSources = [];
       for (let i = 0; i < n; i++) {
-        displaced += s2.solids[i].animProgress * (0.04 + (s2.solids[i].mass / 400) * 0.05);
+        const sol = s2.solids[i];
+        displaced += sol.animProgress * (0.04 + (sol.mass / 400) * 0.05);
+        if (sol.dropped && sol.animProgress >= 0.9) {
+          const solCenterX = startX + i * spacing;
+          const uPos = clamp((solCenterX - bkX) / bkW, 0.14, 0.86);
+          convSources.push({
+            u: uPos,
+            v: 0.78,
+            dT: sol.temp - s2.liquid.temp, // >0 熱固體向上對流；<0 冷固體向下對流
+            gain: 0.25
+          });
+        }
       }
+
       const liqFrac = clamp(0.34 + (s2.liquid.mass / 500) * 0.38 + displaced, 0.25, 0.88);
       const matL = MATERIALS[s2.liquid.material];
 
       drawBeaker(
         ctx, bkX, bkY, bkW, bkH, liqFrac, s2.liquid.temp,
-        `${matL.name} ${s2.liquid.mass}g (S=${matL.S})`, pal, isMicro, state.animClock
+        `${matL.name} ${s2.liquid.mass}g (S=${matL.S})`, pal, isMicro, state.animClock,
+        { key: 's2-sl', count: 84, sources: convSources, dtAnim }
       );
 
-      // 繪製 1~3 個固體方塊（上方待機可點擊個別投入，落水後並排於杯底）
       hitboxes.s2Solids = [];
-      const spacing = n === 3 ? 74 : n === 2 ? 84 : 0;
-      const startX = cx - ((n - 1) * spacing) / 2;
+      hitboxes.s2InnerCups = [];
       let anyUndropped = false;
 
       for (let i = 0; i < n; i++) {
@@ -423,12 +570,11 @@
           false
         );
 
-        // 在方塊內顯示編號與材質簡稱，上方/下方顯示即時溫度小牌
         ctx.save();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#ffffff';
-        ctx.font = '800 12px "Noto Sans TC", sans-serif';
+        ctx.font = '800 11.5px "Noto Sans TC", sans-serif';
         ctx.fillText(`${i + 1}.${matS.name}`, cubeX + cubeSize / 2, cubeY + cubeSize / 2 - 7);
         if (state.showTempLabels) {
           ctx.font = '700 11px "Noto Sans TC", sans-serif';
@@ -437,7 +583,6 @@
         }
         ctx.restore();
 
-        // 熱流箭頭（每個已浸入且未平衡的固體各自顯示流向）
         if (sol.animProgress >= 0.95 && state.showHeatArrows && !isEq) {
           const diff = s2.liquid.temp - sol.temp;
           const intensity = clamp(Math.abs(diff) / 40, 0.25, 1);
@@ -450,12 +595,11 @@
         }
       }
 
-      // 液體溫度牌（右側）
       if (state.showTempLabels) {
         ctx.save();
         ctx.font = '700 12.5px "Noto Sans TC", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
         const badgeX = Math.min(w - 108, bkX + bkW + 10);
         roundRect(ctx, badgeX, bkY + 40, 98, 38, 8);
         ctx.fill();
@@ -464,7 +608,6 @@
         ctx.restore();
       }
 
-      // 待機提示（可點擊個別固體或按按鈕全部投入）
       if (anyUndropped) {
         ctx.save();
         ctx.textAlign = 'center';
@@ -477,79 +620,150 @@
         ctx.restore();
       }
     } else {
-      // 多杯水混合模式
-      const n = s2.cupCount;
-      const smallW = 78;
-      const smallH = 74;
-      const spacing = 115;
-      const startX = cx - ((n - 1) * spacing) / 2;
-      const topY = 72;
-
-      // 中央大混合杯
-      const bigW = 200;
-      const bigH = 135;
+      // ===== 子模式 B：外杯＋內杯隔水熱平衡（液體不混合，隔杯壁傳熱＋雙邊對流） =====
+      const outer = s2.cups[0];
+      const innerCount = s2.cupCount - 1; // 1 個內杯（兩杯情境）或 2 個內杯（三杯情境）
+      const bigW = innerCount === 2 ? 276 : 230;
+      const bigH = 175;
       const bigX = cx - bigW / 2;
       const bigY = floorY - bigH - 6;
 
-      // 混合後液面高度與平均溫度
-      let avgT = 0, totalM = 0;
-      for (let i = 0; i < n; i++) {
-        avgT += s2.cups[i].mass * s2.cups[i].temp;
-        totalM += s2.cups[i].mass;
-      }
-      avgT /= totalM;
+      const innerW = innerCount === 2 ? 96 : 112;
+      const innerH = 122;
+      const innerSpacing = innerCount === 2 ? 124 : 0;
+      const innerStartX = cx - ((innerCount - 1) * innerSpacing) / 2;
 
-      const pouredFrac = s2.started ? lerp(0, 0.78, s2.animProgress) : 0;
-      if (s2.started) {
-        drawBeaker(ctx, bigX, bigY, bigW, bigH, pouredFrac, avgT, `混合絕熱杯（總量 ${totalM}g）`, pal, isMicro, state.animClock);
-      } else {
-        drawBeaker(ctx, bigX, bigY, bigW, bigH, 0, 25, '空絕熱杯（等待倒入）', pal, false, state.animClock);
-      }
-
-      // 上方 2~3 個小水杯（液高依質量比例呈現）
-      for (let i = 0; i < n; i++) {
-        const cup = s2.cups[i];
-        const cupX = startX + i * spacing - smallW / 2;
-        const initFrac = 0.22 + (cup.mass / 300) * 0.62;
-        const remainFrac = s2.started ? lerp(initFrac, 0, s2.animProgress) : initFrac;
-        drawBeaker(
-          ctx, cupX, topY, smallW, smallH, remainFrac, cup.initTemp,
-          `${cup.label} ${cup.mass}g / ${cup.initTemp}°C`, pal, false, state.animClock
-        );
-
-        // 倒入水柱動畫
-        if (s2.started && s2.animProgress < 0.95) {
-          ctx.save();
-          ctx.strokeStyle = tempToColor(cup.initTemp, 0.8);
-          ctx.lineWidth = 6;
-          ctx.beginPath();
-          ctx.moveTo(cupX + smallW / 2, topY + smallH + 2);
-          ctx.lineTo(cx + (i - (n - 1) / 2) * 28, bigY + bigH - 20);
-          ctx.stroke();
-          ctx.restore();
+      // 計算外杯排開液面與外杯內部的對流熱／冷源（由已浸入的內杯驅動）
+      let displaced = 0;
+      const outerConvSources = [];
+      for (let k = 0; k < innerCount; k++) {
+        const inner = s2.cups[k + 1];
+        displaced += inner.animProgress * 0.08;
+        if (inner.dropped && inner.animProgress >= 0.9) {
+          const icx = innerStartX + k * innerSpacing;
+          outerConvSources.push({
+            u: clamp((icx - bigX) / bigW, 0.16, 0.84),
+            v: 0.65,
+            dT: inner.temp - outer.temp, // 內杯比外杯熱 → 內杯旁上升；內杯比外杯冷 → 內杯旁下沉
+            gain: 0.24
+          });
         }
       }
 
-      if (s2.started && state.showTempLabels) {
+      const outerLiqFrac = clamp(0.36 + (outer.mass / 400) * 0.36 + displaced, 0.30, 0.82);
+
+      // 1. 繪製下方大外杯與外杯液體粒子
+      drawBeaker(
+        ctx, bigX, bigY, bigW, bigH, outerLiqFrac, outer.temp,
+        `下方外杯（水 ${outer.mass}g）`, pal, isMicro, state.animClock,
+        { key: 's2-outer', count: 92, sources: outerConvSources, dtAnim }
+      );
+
+      // 2. 繪製 1 或 2 個獨立內杯（降入外杯液體中，杯口高於外杯液面、不混合！）
+      hitboxes.s2Solids = [];
+      hitboxes.s2InnerCups = [];
+      let anyWaiting = false;
+
+      for (let k = 0; k < innerCount; k++) {
+        const cupIdx = k + 1;
+        const inner = s2.cups[cupIdx];
+        const icx = innerStartX + k * innerSpacing;
+        const ix = icx - innerW / 2;
+        const startY = bigY - innerH - 22;
+        const endY = bigY + bigH - innerH - 14; // 浸在外杯水中但杯底略離外杯底、杯口高於水面
+        const iy = lerp(startY, endY, inner.animProgress);
+
+        if (!inner.dropped) anyWaiting = true;
+        hitboxes.s2InnerCups.push({ idx: cupIdx, x: ix, y: iy, w: innerW, h: innerH });
+
+        // 先為內杯畫一層半透明底背景，讓內杯杯壁與外杯液體視覺分離清楚
         ctx.save();
-        ctx.fillStyle = s2.reachedEq ? '#10b981' : 'rgba(15, 23, 42, 0.78)';
-        roundRect(ctx, cx - 72, bigY + bigH / 2 - 18, 144, 36, 8);
+        roundRect(ctx, ix + 1, iy, innerW - 2, innerH, [0, 0, 10, 10]);
+        ctx.fillStyle = pal.isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(248, 250, 252, 0.72)';
         ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '800 15px "Noto Sans TC", sans-serif';
+        ctx.restore();
+
+        // 內杯內部的對流（浸入後由外杯透過兩側杯壁驅動對流）
+        const innerSources = (inner.dropped && inner.animProgress >= 0.9)
+          ? [{ mode: 'walls', dT: outer.temp - inner.temp, gain: 0.24 }]
+          : [];
+        const innerLiqFrac = clamp(0.32 + (inner.mass / 300) * 0.48, 0.28, 0.80);
+
+        drawBeaker(
+          ctx, ix, iy, innerW, innerH, innerLiqFrac, inner.temp, '', pal, isMicro, state.animClock,
+          { key: `s2-inner-${cupIdx}`, count: 44, sources: innerSources, dtAnim }
+        );
+
+        // 內杯標籤與溫度牌
+        if (state.showTempLabels) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.80)';
+          roundRect(ctx, icx - 44, iy + 6, 88, 34, 7);
+          ctx.fill();
+          ctx.strokeStyle = inner.color;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '800 12px "Noto Sans TC", sans-serif';
+          ctx.fillText(`${inner.label} ${inner.temp.toFixed(1)}°C`, icx, iy + 18);
+          ctx.font = '500 10px "Noto Sans TC", sans-serif';
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillText(`水 ${inner.mass}g（不混合）`, icx, iy + 32);
+          ctx.restore();
+        }
+
+        // 隔著內杯左右杯壁的熱流箭頭
+        const isEqCup = Math.abs(outer.temp - inner.temp) < 0.35;
+        if (inner.animProgress >= 0.95 && state.showHeatArrows && !isEqCup) {
+          const diff = outer.temp - inner.temp; // >0 外杯傳進內杯
+          const intensity = clamp(Math.abs(diff) / 40, 0.25, 1);
+          const arrowY = iy + innerH * 0.68;
+          if (diff > 0) {
+            drawHeatArrows(ctx, ix - 22, arrowY, ix + 6, arrowY, intensity, state.animClock);
+            drawHeatArrows(ctx, ix + innerW + 22, arrowY, ix + innerW - 6, arrowY, intensity, state.animClock);
+          } else {
+            drawHeatArrows(ctx, ix + 6, arrowY, ix - 22, arrowY, intensity, state.animClock);
+            drawHeatArrows(ctx, ix + innerW - 6, arrowY, ix + innerW + 22, arrowY, intensity, state.animClock);
+          }
+        }
+      }
+
+      // 外杯溫度牌（右側）
+      if (state.showTempLabels) {
+        ctx.save();
+        ctx.font = '700 12.5px "Noto Sans TC", sans-serif';
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+        const badgeX = Math.min(w - 108, bigX + bigW + 8);
+        roundRect(ctx, badgeX, bigY + 46, 100, 38, 8);
+        ctx.fill();
+        ctx.strokeStyle = outer.color;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(`外杯 ${outer.temp.toFixed(1)}°C`, badgeX + 50, bigY + 69);
+        ctx.restore();
+      }
+
+      if (anyWaiting) {
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.font = '600 11.5px "Noto Sans TC", sans-serif';
+        ctx.fillStyle = pal.muted;
         ctx.fillText(
-          s2.reachedEq ? `熱平衡 ${avgT.toFixed(1)}°C` : `混合中 ${avgT.toFixed(1)}°C`,
-          cx, bigY + bigH / 2
+          innerCount > 1 ? '提示：可點擊上方任一內杯個別放入，或按下方「放入外杯中」（隔水不混合）' : '提示：可點擊上方內杯或按下方「放入外杯中」（隔水不混合）',
+          cx, 72
         );
         ctx.restore();
       }
     }
   }
 
-  /* ================= 場景 3：實驗 5·2 比熱探究 ================= */
-  function drawHeatingStation(ctx, cx, floorY, beaker, isHeating, stirring, power, pal, isMicro, clock, showTempLabels) {
+  /* ================= 場景 3：比熱探究實驗 ================= */
+  function drawHeatingStation(ctx, cx, floorY, beaker, isHeating, stirring, power, pal, isMicro, clock, showTempLabels, fieldKey, dtAnim) {
     const mat = MATERIALS[beaker.material];
     const bkW = 104;
     const bkH = 114;
@@ -567,9 +781,7 @@
     ctx.moveTo(cx - 72, floorY);
     ctx.lineTo(cx - 72, standTopY);
     ctx.stroke();
-    // 底座
     ctx.fillRect(cx - 95, floorY - 7, 90, 7);
-    // 鐵環與陶瓷纖維網
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(cx - 72, ringY);
@@ -581,7 +793,6 @@
     ctx.moveTo(cx - 56, ringY - 3);
     ctx.lineTo(cx + 56, ringY - 3);
     ctx.stroke();
-    // 上方鐵夾橫桿
     ctx.strokeStyle = pal.metalStand;
     ctx.lineWidth = 3.5;
     ctx.beginPath();
@@ -602,15 +813,12 @@
     roundRect(ctx, lampX, lampY, lampW, lampH, 10);
     ctx.fill();
     ctx.stroke();
-    // 酒精液體（淡粉紅）
     ctx.fillStyle = 'rgba(244, 114, 182, 0.45)';
     roundRect(ctx, lampX + 3, lampY + 14, lampW - 6, lampH - 17, [0, 0, 8, 8]);
     ctx.fill();
-    // 燈芯座
     ctx.fillStyle = '#94a3b8';
     ctx.fillRect(cx - 8, lampY - 9, 16, 9);
 
-    // 火焰動畫
     if (isHeating) {
       const pScale = 0.75 + (power / 1000) * 0.55;
       const flicker = Math.sin(clock * 22 + cx) * 2.5;
@@ -632,9 +840,15 @@
     }
     ctx.restore();
 
-    // 燒杯與物質
+    // 燒杯與物質（加熱時底部中央為熱源驅動上升對流）
     const fillFrac = 0.28 + (beaker.mass / 300) * 0.52;
-    drawBeaker(ctx, bkX, bkY, bkW, bkH, fillFrac, beaker.temp, '', pal, isMicro, clock);
+    const heatSources = isHeating && mat.phase === 'liquid'
+      ? [{ u: 0.5, v: 0.92, dT: 32 * (power / 500), gain: 0.26 }]
+      : [];
+    drawBeaker(
+      ctx, bkX, bkY, bkW, bkH, fillFrac, beaker.temp, '', pal, isMicro, clock,
+      { key: fieldKey, count: 54, sources: heatSources, dtAnim }
+    );
 
     // 沸騰氣泡
     if (beaker.isBoiling && isHeating) {
@@ -652,7 +866,7 @@
       ctx.restore();
     }
 
-    // 攪拌器（上下往復動畫）
+    // 攪拌器
     const stirOffset = (isHeating && stirring) ? Math.sin(clock * 5.5) * 14 : 0;
     ctx.save();
     ctx.strokeStyle = '#64748b';
@@ -666,7 +880,7 @@
     ctx.stroke();
     ctx.restore();
 
-    // 懸吊溫度計（液囊不碰杯底）
+    // 懸吊溫度計
     const thX = cx;
     const thTop = standTopY + 14;
     const thBot = bkY + bkH - 24;
@@ -678,7 +892,6 @@
     ctx.fill();
     ctx.stroke();
 
-    // 液柱高度隨溫度上升
     const fracT = clamp((beaker.temp + 10) / 120, 0.05, 0.96);
     const colH = (thBot - thTop - 10) * fracT;
     ctx.fillStyle = '#ef4444';
@@ -688,7 +901,6 @@
     ctx.fill();
     ctx.restore();
 
-    // 溫度與物質資訊標籤
     if (showTempLabels) {
       ctx.save();
       const dT = beaker.temp - beaker.initTemp;
@@ -707,7 +919,7 @@
     }
   }
 
-  function renderScenario3(ctx, w, h, state, pal) {
+  function renderScenario3(ctx, w, h, state, pal, dtAnim) {
     const s3 = state.s3;
     const isMicro = state.viewMode === 'micro';
     const floorY = h - 78;
@@ -724,16 +936,16 @@
     if (s3.beakerCount === 1) {
       drawHeatingStation(
         ctx, w / 2 + 12, floorY, s3.beakers[0],
-        s3.heating, s3.stirring, s3.power, pal, isMicro, state.animClock, state.showTempLabels
+        s3.heating, s3.stirring, s3.power, pal, isMicro, state.animClock, state.showTempLabels, 's3-b0', dtAnim
       );
     } else {
       drawHeatingStation(
         ctx, w * 0.30, floorY, s3.beakers[0],
-        s3.heating, s3.stirring, s3.power, pal, isMicro, state.animClock, state.showTempLabels
+        s3.heating, s3.stirring, s3.power, pal, isMicro, state.animClock, state.showTempLabels, 's3-b0', dtAnim
       );
       drawHeatingStation(
         ctx, w * 0.74, floorY, s3.beakers[1],
-        s3.heating, s3.stirring, s3.power, pal, isMicro, state.animClock, state.showTempLabels
+        s3.heating, s3.stirring, s3.power, pal, isMicro, state.animClock, state.showTempLabels, 's3-b1', dtAnim
       );
     }
   }
@@ -743,18 +955,20 @@
     const pal = getPalette();
     const dispState = global.HeatState.getDisplayState ? global.HeatState.getDisplayState(state) : state;
 
+    const dtAnim = Math.max(0, state.animClock - lastFieldClock);
+    lastFieldClock = state.animClock;
+
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, w, h);
 
     if (dispState.scenario === 'solid-contact') {
       renderScenario1(ctx, w, h, dispState, pal);
     } else if (dispState.scenario === 'mix-equilibrium') {
-      renderScenario2(ctx, w, h, dispState, pal);
+      renderScenario2(ctx, w, h, dispState, pal, dtAnim);
     } else if (dispState.scenario === 'specific-heat') {
-      renderScenario3(ctx, w, h, dispState, pal);
+      renderScenario3(ctx, w, h, dispState, pal, dtAnim);
     }
 
-    // 快照模式邊框提示
     if (state.inspectTime !== null) {
       ctx.save();
       ctx.strokeStyle = '#f59e0b';

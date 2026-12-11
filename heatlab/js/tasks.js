@@ -60,7 +60,7 @@
           { label: '讓方塊 A 與 B 接觸', test: () => state.s1.isContact },
           { label: '等待兩物體達熱平衡（約 50.0℃）', test: () => state.s1.reachedEq }
         ],
-        ex: '✔ 正確！熱能會自發由高溫物體流向低溫物體，直到兩者溫度相同（50.0℃）達熱平衡，溫度曲線匯聚為水平綠線（對應課本圖 5-6）。'
+        ex: '✔ 正確！熱能會自發由高溫物體流向低溫物體，直到兩者溫度相同（50.0℃）達熱平衡，溫度曲線匯聚為水平綠線。'
       },
       {
         id: '1-2',
@@ -237,45 +237,45 @@
       {
         id: '2-3',
         template: 'B',
-        title: '2-3 調出剛剛好 60℃（例題 5-1）',
-        todo: '在「多杯水混合」中，甲杯（50g, 10℃）與乙杯（50g, 20℃）保持不變，調整丙杯（80℃）的水量並按下「倒入混合」，讓平衡溫度落於 60.0℃ ± 1.0℃。',
+        title: '2-3 三杯隔水調出 60℃',
+        todo: '在「隔水熱平衡（不混合）」中，內杯 1（50g, 10℃）與內杯 2（50g, 20℃）保持不變，調整下方外杯（80℃）的水量後將內杯放入外杯中，讓三杯達熱平衡時溫度落於 60.0℃ ± 1.0℃。',
         hideTheory: true,
         setup() {
           state.s2.submode = 'liquid-mix';
           state.s2.cupCount = 3;
-          Object.assign(state.s2.cups[0], { mass: 50, initTemp: 10 });
-          Object.assign(state.s2.cups[1], { mass: 50, initTemp: 20 });
-          Object.assign(state.s2.cups[2], { mass: 100, initTemp: 80 });
+          Object.assign(state.s2.cups[0], { mass: 100, initTemp: 80 });
+          Object.assign(state.s2.cups[1], { mass: 50, initTemp: 10 });
+          Object.assign(state.s2.cups[2], { mass: 50, initTemp: 20 });
           resetS2();
         },
         hints: [
-          '提示 1：目標 60℃ 距離 80℃ 較近，代表 80℃ 的丙杯水量必須比甲＋乙（共 100g）多很多喔！',
-          '提示 2：把丙杯質量調到 225g 左右（210～240g 皆可），再按「倒入混合」。'
+          '提示 1：目標 60℃ 距離 80℃ 較近，代表 80℃ 的外杯水量必須比兩個內杯（共 100g）多很多喔！',
+          '提示 2：把下方外杯質量調到 225g 左右（210～240g 皆可），再按「全部放入外杯」。'
         ],
         check() {
           const s2 = state.s2;
           if (s2.submode !== 'liquid-mix' || s2.cupCount !== 3) {
-            return { ok: false, msg: '請維持「多杯水混合」且為 3 杯。' };
+            return { ok: false, msg: '請維持「隔水熱平衡（不混合）」且為 3 杯情境。' };
           }
-          if (s2.cups[0].mass !== 50 || s2.cups[0].initTemp !== 10 || s2.cups[1].mass !== 50 || s2.cups[1].initTemp !== 20 || s2.cups[2].initTemp !== 80) {
-            return { ok: false, msg: '這題只能調整丙杯質量，請按「重設這題」。' };
+          if (s2.cups[1].mass !== 50 || s2.cups[1].initTemp !== 10 || s2.cups[2].mass !== 50 || s2.cups[2].initTemp !== 20 || s2.cups[0].initTemp !== 80) {
+            return { ok: false, msg: '這題只能調整下方外杯（80℃）的質量，請按「重設這題」。' };
           }
-          if (!s2.reachedEq) return { ok: false, waiting: true, msg: '調好丙杯質量後按「倒入混合」，達熱平衡自動判定。' };
-          const T = s2.eqTempTheory;
+          if (!s2.reachedEq) return { ok: false, waiting: true, msg: '調好外杯質量後按「全部放入外杯」，達熱平衡自動判定。' };
+          const T = s2.cups[0].temp;
           if (T >= 59.0 && T <= 61.0) return { ok: true };
-          return { ok: false, msg: `目前混合平衡溫度為 ${T.toFixed(1)}℃，未達 59.0～61.0℃（丙杯水量${T < 59 ? '太少' : '太多'}）。` };
+          return { ok: false, msg: `目前熱平衡溫度為 ${T.toFixed(1)}℃，未達 59.0～61.0℃（外杯水量${T < 59 ? '太少' : '太多'}）。` };
         },
         quiz: {
-          q: '【結論複選題】無熱量流失時，多杯不同溫度的水混合有哪些規律？',
+          q: '【結論複選題】無熱量流失時，多杯不同溫度的水隔水接觸達熱平衡有哪些規律？',
           opts: [
             '最終平衡溫度一定介於原本最高溫與最低溫之間',
             '高溫水放出的總熱量等於低溫水吸收的總熱量',
-            '平衡溫度會偏向水量較多的那一邊',
-            '三杯水（5℃、10℃、20℃）混合後有機會達到 60℃'
+            '即使液體沒有混合，透過杯壁傳導與對流最終仍會達到相同溫度',
+            '三杯水（5℃、10℃、20℃）隔水接觸後有機會達到 60℃'
           ],
           ans: [0, 1, 2]
         },
-        ex: '✔ 完美對應課本例題 5-1！混合平衡溫度必介於最高與最低初溫之間，且權重取決於各杯水量。'
+        ex: '✔ 挑戰成功！即使液體不混合，透過杯壁熱傳導與杯內對流，平衡溫度仍必介於最高與最低初溫之間，且偏向水量較多的那一邊。'
       }
     ],
 
@@ -356,7 +356,7 @@
         checks: [
           { label: '完成 100g 水 vs 100g 甘油 5 分鐘同步加熱', test: () => state.s3.finished && state.s3.beakerCount === 2 }
         ],
-        ex: '✔ 5 分鐘後甘油上升 +43.1℃、水僅上升 +25.0℃！對應課本例題 5-2：相同質量與熱源下，斜率越陡代表比熱越小。'
+        ex: '✔ 5 分鐘後甘油上升 +43.1℃、水僅上升 +25.0℃！相同質量與熱源下，曲線斜率越陡代表比熱越小、越容易升溫。'
       },
       {
         id: '3-4',

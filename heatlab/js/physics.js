@@ -1,5 +1,5 @@
 /* ==========================================================================
-   熱學物理計算引擎（能量守恆、接觸熱平衡、實驗 5·2 加熱模型）
+   熱學物理計算引擎（能量守恆、接觸熱平衡、隔水熱平衡與加熱比熱模型）
    ========================================================================== */
 
 (function (global) {
@@ -187,37 +187,71 @@
       return;
     }
 
-    // 子模式 B：多杯水混合
-    if (!s2.started) return;
-    if (s2.animProgress < 1) {
-      s2.animProgress = Math.min(1, s2.animProgress + dtReal * 1.9);
-      return;
+    // 子模式 B：外杯＋內杯隔水熱平衡（不混合，透過杯壁進行熱傳導與對流）
+    let anyCupSubmerged = false;
+    let allCupsSubmerged = true;
+    for (let i = 1; i < s2.cupCount; i++) {
+      const cup = s2.cups[i];
+      if (cup.dropped) {
+        if (cup.animProgress < 1) {
+          cup.animProgress = Math.min(1, cup.animProgress + dtReal * 2.1);
+        }
+        if (cup.animProgress >= 0.95) anyCupSubmerged = true;
+        else allCupsSubmerged = false;
+      } else {
+        allCupsSubmerged = false;
+      }
     }
-    if (!s2.running || s2.paused) return;
+
+    if (!anyCupSubmerged || !s2.running || s2.paused) return;
 
     const dtMin = dtReal * SIM_MIN_PER_REAL_SEC * state.speed;
     s2.time += dtMin;
 
-    const eq = s2.eqTempTheory;
-    const tau = 0.65;
-    const frac = 1 - Math.exp(-dtMin / tau);
-    let maxDiff = 0;
-    let heatMoved = 0;
+    const outer = s2.cups[0];
+    const cOuter = outer.mass * 1.0;
 
-    for (let i = 0; i < s2.cupCount; i++) {
-      const cup = s2.cups[i];
-      const prev = cup.temp;
-      cup.temp += (eq - cup.temp) * frac;
-      if (cup.temp > prev) {
-        heatMoved += cup.mass * (cup.temp - prev);
+    // 8 子步耦合熱交換（外杯與每個已放入的內杯隔杯壁熱交換，總熱量嚴格守恆）
+    const substeps = 8;
+    const subDt = dtMin / substeps;
+    for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
+      let totalDQToOuter = 0;
+      for (let i = 1; i < s2.cupCount; i++) {
+        const inner = s2.cups[i];
+        if (!inner.dropped || inner.animProgress < 0.95) continue;
+        const cInner = inner.mass * 1.0;
+        const cRed = (cOuter * cInner) / (cOuter + cInner);
+        const tau = 1.05;
+        const diff = outer.temp - inner.temp; // >0 代表外杯放熱給內杯
+        const dQ = cRed * diff * (subDt / tau);
+        inner.temp += dQ / cInner;
+        totalDQToOuter -= dQ;
+        s2.heatTransferred += Math.abs(dQ);
       }
-      maxDiff = Math.max(maxDiff, Math.abs(cup.temp - eq));
+      outer.temp += totalDQToOuter / cOuter;
     }
-    s2.heatTransferred += heatMoved;
 
-    if (maxDiff < 0.08) {
+    let maxDiff = 0;
+    for (let i = 1; i < s2.cupCount; i++) {
+      const inner = s2.cups[i];
+      if (inner.dropped && inner.animProgress >= 0.95) {
+        maxDiff = Math.max(maxDiff, Math.abs(outer.temp - inner.temp));
+      }
+    }
+
+    if (allCupsSubmerged && maxDiff < 0.08) {
+      let num = 0, den = 0;
+      for (let i = 0; i < s2.cupCount; i++) {
+        num += s2.cups[i].mass * s2.cups[i].temp;
+        den += s2.cups[i].mass;
+      }
+      const eq = num / den;
       for (let i = 0; i < s2.cupCount; i++) s2.cups[i].temp = eq;
       s2.reachedEq = true;
+      if (s2.eqReachedAt === null) s2.eqReachedAt = s2.time;
+    } else {
+      s2.reachedEq = false;
+      s2.eqReachedAt = null;
     }
 
     const last = s2.history[s2.history.length - 1];
@@ -227,12 +261,15 @@
         c0: s2.cups[0].temp,
         c1: s2.cups[1].temp,
         c2: s2.cups[2].temp,
-        anim: s2.animProgress,
+        d1: s2.cups[1].dropped,
+        d2: s2.cups[2].dropped,
+        a1: s2.cups[1].animProgress,
+        a2: s2.cups[2].animProgress,
         heat: s2.heatTransferred
       });
     }
 
-    if (s2.reachedEq && s2.time >= 5.5) {
+    if (s2.reachedEq && s2.eqReachedAt !== null && (s2.time - s2.eqReachedAt) >= 1.2) {
       s2.running = false;
     }
   }

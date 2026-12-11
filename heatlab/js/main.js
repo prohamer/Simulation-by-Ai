@@ -27,10 +27,16 @@
             const r = hb.s1BlockA;
             return sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h;
           }
-          if (state.scenario === 'mix-equilibrium' && state.s2.submode === 'solid-liquid') {
-            return (hb.s2Solids || []).some((b) =>
-              !state.s2.solids[b.idx].dropped && sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h
-            );
+          if (state.scenario === 'mix-equilibrium') {
+            if (state.s2.submode === 'solid-liquid') {
+              return (hb.s2Solids || []).some((b) =>
+                !state.s2.solids[b.idx].dropped && sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h
+              );
+            } else {
+              return (hb.s2InnerCups || []).some((b) =>
+                !state.s2.cups[b.idx].dropped && sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h
+              );
+            }
           }
           return false;
         }

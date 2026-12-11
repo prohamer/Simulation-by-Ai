@@ -76,7 +76,6 @@
       $(`s2-sol${n}-temp-val`).textContent = `${sol.initTemp} ℃`;
     });
 
-    setActiveButton('#s2-cup-count-seg .seg-btn', (b) => Number(b.dataset.cups) === s2.cupCount);
     $('s2-cup3-card').classList.toggle('hidden', s2.cupCount < 3);
     [0, 1, 2].forEach((idx) => {
       const n = idx + 1;
@@ -126,13 +125,13 @@
     $('btn-clear-saved').classList.toggle('hidden', sc !== 'specific-heat' || state.s3.savedCurves.length === 0);
 
     if (sc === 'solid-contact') {
-      $('chart-title').textContent = '溫度－時間關係圖（圖 5-6）';
+      $('chart-title').textContent = '溫度－時間關係圖';
       $('chart-subtitle').textContent = '點擊或拖曳曲線任一點，左側同步顯示該時刻情境快照';
     } else if (sc === 'mix-equilibrium') {
-      $('chart-title').textContent = '混合熱平衡曲線圖';
+      $('chart-title').textContent = '固液／隔水熱平衡曲線圖';
       $('chart-subtitle').textContent = '點擊或拖曳曲線任一點，查看所有曲線交點與左側快照';
     } else {
-      $('chart-title').textContent = '實驗 5·2：加熱時間與上升溫度關係圖';
+      $('chart-title').textContent = '加熱時間與上升溫度關係圖';
       $('chart-subtitle').textContent = '點擊曲線檢視多組數值與快照；斜率越陡代表升溫越快';
     }
 
@@ -189,16 +188,16 @@
           <span class="metric-sub">ΔT = ${(s1.blockB.temp - s1.blockB.initTemp) >= 0 ? '+' : ''}${(s1.blockB.temp - s1.blockB.initTemp).toFixed(1)} °C</span>
         </div>
         <div class="metric-item ${isEq ? 'highlight-eq' : ''}">
-          <span class="metric-label">${isEq ? '✔ 熱平衡溫度' : '已轉移熱量 H'}</span>
-          <span class="metric-val eq">${isEq ? s1.blockA.temp.toFixed(1) + ' °C' : Math.round(s1.heatTransferred) + ' cal'}</span>
-          <span class="metric-sub">理論平衡 ${s1.eqTempTheory.toFixed(1)} °C</span>
+          <span class="metric-label">${isEq ? '✔ 已達熱平衡' : '已轉移熱量 H'}</span>
+          <span class="metric-val eq">${Math.round(s1.heatTransferred)} cal</span>
+          <span class="metric-sub">${isEq ? '可點擊曲線查詢各點溫度' : `目前溫差 ${diff.toFixed(1)} °C`}</span>
         </div>
       `;
 
       if (isEq) {
         badge.textContent = '已達熱平衡';
         badge.className = 'narrator-badge eq';
-        text.textContent = `A 與 B 溫度皆達 ${s1.blockA.temp.toFixed(1)}°C，共轉移熱量約 ${Math.round(s1.heatTransferred)} 卡（H放 = H吸），溫度不再改變。`;
+        text.textContent = `A 與 B 已達熱平衡（共轉移熱量約 ${Math.round(s1.heatTransferred)} 卡，H放 = H吸），可點擊右側溫度曲線檢視任意時刻數值與快照。`;
       } else if (s1.isContact) {
         badge.textContent = '熱轉移中';
         badge.className = 'narrator-badge';
@@ -226,8 +225,16 @@
           : (s2.solidCount > 1 ? '🧊 全部投入杯中' : '🧊 投入杯中');
         btnStart.disabled = allDropped;
       } else {
-        btnStart.textContent = s2.started ? '✔ 已倒入混合' : '💧 倒入混合';
-        btnStart.disabled = s2.started;
+        let droppedCups = 0;
+        const innerCount = s2.cupCount - 1;
+        for (let i = 1; i < s2.cupCount; i++) {
+          if (s2.cups[i].dropped) droppedCups++;
+        }
+        const allCupsIn = droppedCups === innerCount;
+        btnStart.textContent = allCupsIn
+          ? '✔ 已全數放入'
+          : (innerCount > 1 ? '💧 全部放入外杯' : '💧 放入外杯中');
+        btnStart.disabled = allCupsIn;
       }
 
       const btnPause = $('btn-s2-pause');
@@ -254,32 +261,32 @@
             <span class="metric-sub">${solidSub}</span>
           </div>
           <div class="metric-item ${s2.reachedEq ? 'highlight-eq' : ''}">
-            <span class="metric-label">${s2.reachedEq ? '✔ 熱平衡溫度' : '累計熱交換 H'}</span>
-            <span class="metric-val eq">${s2.reachedEq ? s2.liquid.temp.toFixed(1) + ' °C' : Math.round(s2.heatTransferred) + ' cal'}</span>
-            <span class="metric-sub">理論平衡 ${s2.eqTempTheory.toFixed(1)} °C</span>
+            <span class="metric-label">${s2.reachedEq ? '✔ 已達熱平衡' : '累計熱交換 H'}</span>
+            <span class="metric-val eq">${Math.round(s2.heatTransferred)} cal</span>
+            <span class="metric-sub">${s2.reachedEq ? '點擊曲線查看平衡溫度' : '依溫差持續傳導與對流'}</span>
           </div>
         `;
       } else {
-        let minT = 100, maxT = 0;
-        for (let i = 0; i < s2.cupCount; i++) {
-          minT = Math.min(minT, s2.cups[i].initTemp);
-          maxT = Math.max(maxT, s2.cups[i].initTemp);
-        }
+        const outer = s2.cups[0];
+        const innerCount = s2.cupCount - 1;
+        const innerSummary = innerCount === 1
+          ? `${s2.cups[1].temp.toFixed(1)} °C`
+          : `${s2.cups[1].temp.toFixed(1)}° / ${s2.cups[2].temp.toFixed(1)}°`;
         metricsBox.innerHTML = `
           <div class="metric-item">
-            <span class="metric-label">混合前最低／最高溫</span>
-            <span class="metric-val">${minT}°C ～ ${maxT}°C</span>
-            <span class="metric-sub">平衡溫必落於此區間</span>
+            <span class="metric-label">下方外杯溫度</span>
+            <span class="metric-val hot">${outer.temp.toFixed(1)} °C</span>
+            <span class="metric-sub">變化 ${(outer.temp - outer.initTemp) >= 0 ? '+' : ''}${(outer.temp - outer.initTemp).toFixed(1)} °C</span>
           </div>
           <div class="metric-item">
-            <span class="metric-label">目前混合溫度</span>
-            <span class="metric-val cold">${s2.started ? s2.eqTempTheory.toFixed(1) : '--'} °C</span>
-            <span class="metric-sub">${s2.cupCount} 杯水混合</span>
+            <span class="metric-label">${innerCount === 1 ? '內杯 1 溫度' : '內杯 1 / 2 溫度'}</span>
+            <span class="metric-val cold" style="${innerCount > 1 ? 'font-size:13px' : ''}">${innerSummary}</span>
+            <span class="metric-sub">隔著杯壁傳熱（不混合）</span>
           </div>
           <div class="metric-item ${s2.reachedEq ? 'highlight-eq' : ''}">
-            <span class="metric-label">理論熱平衡 T</span>
-            <span class="metric-val eq">${s2.eqTempTheory.toFixed(1)} °C</span>
-            <span class="metric-sub">Σ(M·T) ÷ ΣM</span>
+            <span class="metric-label">${s2.reachedEq ? '✔ 已達熱平衡' : '累計熱交換 H'}</span>
+            <span class="metric-val eq">${Math.round(s2.heatTransferred)} cal</span>
+            <span class="metric-sub">${s2.reachedEq ? '點擊曲線查看平衡溫度' : '外杯與內杯持續對流傳熱'}</span>
           </div>
         `;
       }
@@ -287,21 +294,25 @@
       if (s2.reachedEq) {
         badge.textContent = '已達熱平衡';
         badge.className = 'narrator-badge eq';
-        const dTL = s2.liquid.temp - s2.liquid.initTemp;
-        const dTLStr = `${dTL >= 0 ? '+' : ''}${dTL.toFixed(1)}°C`;
-        text.textContent = s2.submode === 'solid-liquid'
-          ? `液體與 ${s2.solidCount} 個固體已達熱平衡 ${s2.liquid.temp.toFixed(1)}°C！液體溫度變化 ${dTLStr}，系統滿足總放熱等於總吸熱（H放 = H吸）。`
-          : `所有水已混合達熱平衡 ${s2.eqTempTheory.toFixed(1)}°C，確實介於原本最高溫與最低溫之間（對應例題 5-1）。`;
+        if (s2.submode === 'solid-liquid') {
+          const dTL = s2.liquid.temp - s2.liquid.initTemp;
+          const dTLStr = `${dTL >= 0 ? '+' : ''}${dTL.toFixed(1)}°C`;
+          text.textContent = `液體與 ${s2.solidCount} 個固體已達熱平衡！液體溫度變化 ${dTLStr}，可點擊右側溫度曲線查詢確切平衡溫度。`;
+        } else {
+          text.textContent = `外杯與內杯已透過隔水傳熱達熱平衡（液體未混合），可點擊右側溫度曲線查看各時刻溫度與平衡值。`;
+        }
       } else if (s2.started) {
         badge.textContent = '熱轉移中';
         badge.className = 'narrator-badge';
-        text.textContent = '高溫部分放熱降溫、低溫部分吸熱升溫，觀察曲線如何匯聚至同一水平平衡溫度！';
+        text.textContent = s2.submode === 'solid-liquid'
+          ? '高溫部分放熱降溫、低溫部分吸熱升溫，切換「微觀粒子視圖」可觀察溫差驅動的熱對流！'
+          : '熱能正透過杯壁在外杯與內杯間傳遞（不混合），切換「微觀粒子視圖」可觀察雙邊液體的粒子振動與對流！';
       } else {
         badge.textContent = '準備就緒';
         badge.className = 'narrator-badge';
         text.textContent = s2.submode === 'solid-liquid'
-          ? '點擊「投入杯中」，觀察不鏽鋼冰塊（或金屬塊）放入液體後的溫度變化。'
-          : '調整各杯水量與溫度後，點擊「倒入混合」驗證多杯水的熱平衡溫度。';
+          ? '點擊「投入杯中」或直接點擊上方固體，觀察固體放入液體後的溫度變化與熱對流。'
+          : '調整外杯與內杯水量及初溫後，點擊「放入外杯中」或直接點擊上方內杯，觀察隔水熱平衡（不混合）。';
       }
     } else {
       // Scenario 3
@@ -393,7 +404,7 @@
       } else if (!s3.stirring && s3.heating) {
         badge.textContent = '實驗提醒';
         badge.className = 'narrator-badge';
-        text.textContent = '目前未開啟攪拌器！課本實驗 5·2 強調需持續上下攪拌，才能讓物質受熱均勻、溫度計讀數準確。';
+        text.textContent = '目前未開啟攪拌器！加熱過程中需持續上下攪拌，才能讓物質受熱均勻、溫度計讀數準確。';
       } else if (s3.finished) {
         badge.textContent = '紀錄完成';
         badge.className = 'narrator-badge eq';
@@ -403,7 +414,7 @@
         badge.className = 'narrator-badge';
         text.textContent = '穩定熱源每分鐘提供相同熱量，觀察 ΔT–加熱時間圖的直線斜率變化！';
       } else {
-        badge.textContent = '實驗 5·2';
+        badge.textContent = '比熱探究';
         badge.className = 'narrator-badge';
         text.textContent = '選擇右側「假設 1～3」預設或自訂物質與質量，點擊「點燃酒精燈」開始 5 分鐘加熱紀錄。';
       }
@@ -468,21 +479,39 @@
 
     canvas.addEventListener('pointerdown', (e) => {
       const pos = getPointerPos(e);
-      // 場景 2：點擊上方尚未投入的固體可個別投入杯中
-      if (state.scenario === 'mix-equilibrium' && state.s2.submode === 'solid-liquid') {
-        const list = hitboxes.s2Solids || [];
-        for (let i = 0; i < list.length; i++) {
-          const box = list[i];
-          const sol = state.s2.solids[box.idx];
-          if (!sol.dropped && pos.x >= box.x && pos.x <= box.x + box.w && pos.y >= box.y && pos.y <= box.y + box.h) {
-            sol.dropped = true;
-            state.s2.started = true;
-            state.s2.running = true;
-            state.s2.paused = false;
-            state.s2.reachedEq = false;
-            state.s2.eqReachedAt = null;
-            updateDynamicUI();
-            return;
+      // 場景 2：點擊上方尚未投入的固體或內杯可個別放入
+      if (state.scenario === 'mix-equilibrium') {
+        if (state.s2.submode === 'solid-liquid') {
+          const list = hitboxes.s2Solids || [];
+          for (let i = 0; i < list.length; i++) {
+            const box = list[i];
+            const sol = state.s2.solids[box.idx];
+            if (!sol.dropped && pos.x >= box.x && pos.x <= box.x + box.w && pos.y >= box.y && pos.y <= box.y + box.h) {
+              sol.dropped = true;
+              state.s2.started = true;
+              state.s2.running = true;
+              state.s2.paused = false;
+              state.s2.reachedEq = false;
+              state.s2.eqReachedAt = null;
+              updateDynamicUI();
+              return;
+            }
+          }
+        } else {
+          const list = hitboxes.s2InnerCups || [];
+          for (let i = 0; i < list.length; i++) {
+            const box = list[i];
+            const cup = state.s2.cups[box.idx];
+            if (!cup.dropped && pos.x >= box.x && pos.x <= box.x + box.w && pos.y >= box.y && pos.y <= box.y + box.h) {
+              cup.dropped = true;
+              state.s2.started = true;
+              state.s2.running = true;
+              state.s2.paused = false;
+              state.s2.reachedEq = false;
+              state.s2.eqReachedAt = null;
+              updateDynamicUI();
+              return;
+            }
           }
         }
         return;
@@ -509,12 +538,20 @@
           const rA = hitboxes.s1BlockA;
           const over = pos.x >= rA.x && pos.x <= rA.x + rA.w && pos.y >= rA.y && pos.y <= rA.y + rA.h;
           canvas.style.cursor = over ? 'grab' : 'default';
-        } else if (state.scenario === 'mix-equilibrium' && state.s2.submode === 'solid-liquid') {
-          const overSolid = (hitboxes.s2Solids || []).some((box) =>
-            !state.s2.solids[box.idx].dropped &&
-            pos.x >= box.x && pos.x <= box.x + box.w && pos.y >= box.y && pos.y <= box.y + box.h
-          );
-          canvas.style.cursor = overSolid ? 'pointer' : 'default';
+        } else if (state.scenario === 'mix-equilibrium') {
+          if (state.s2.submode === 'solid-liquid') {
+            const overSolid = (hitboxes.s2Solids || []).some((box) =>
+              !state.s2.solids[box.idx].dropped &&
+              pos.x >= box.x && pos.x <= box.x + box.w && pos.y >= box.y && pos.y <= box.y + box.h
+            );
+            canvas.style.cursor = overSolid ? 'pointer' : 'default';
+          } else {
+            const overCup = (hitboxes.s2InnerCups || []).some((box) =>
+              !state.s2.cups[box.idx].dropped &&
+              pos.x >= box.x && pos.x <= box.x + box.w && pos.y >= box.y && pos.y <= box.y + box.h
+            );
+            canvas.style.cursor = overCup ? 'pointer' : 'default';
+          }
         } else {
           canvas.style.cursor = 'default';
         }
@@ -706,12 +743,16 @@
       state.s2.started = true;
       state.s2.running = true;
       state.s2.paused = false;
+      state.s2.reachedEq = false;
+      state.s2.eqReachedAt = null;
       if (state.s2.submode === 'solid-liquid') {
         for (let i = 0; i < state.s2.solidCount; i++) {
           state.s2.solids[i].dropped = true;
         }
-        state.s2.reachedEq = false;
-        state.s2.eqReachedAt = null;
+      } else {
+        for (let i = 1; i < state.s2.cupCount; i++) {
+          state.s2.cups[i].dropped = true;
+        }
       }
       updateDynamicUI();
     });
@@ -757,15 +798,6 @@
       bindS2Input(`s2-sol${n}-temp`, (v) => { state.s2.solids[idx].initTemp = Number(v); });
     });
 
-    document.querySelectorAll('#s2-cup-count-seg .seg-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.s2.cupCount = Number(btn.dataset.cups);
-        resetS2();
-        syncControlsFromState();
-        updateDynamicUI();
-      });
-    });
-
     [0, 1, 2].forEach((idx) => {
       const n = idx + 1;
       bindS2Input(`s2-c${n}-m`, (v) => { state.s2.cups[idx].mass = Number(v); });
@@ -808,19 +840,23 @@
       btn.addEventListener('click', () => {
         setActiveButton('[data-s2m-preset]', (b) => b === btn);
         const p = btn.dataset.s2mPreset;
-        if (p === 'example51') {
+        if (p === 'three-bath') {
           state.s2.cupCount = 3;
-          Object.assign(state.s2.cups[0], { mass: 50, initTemp: 10 });
-          Object.assign(state.s2.cups[1], { mass: 50, initTemp: 20 });
-          Object.assign(state.s2.cups[2], { mass: 225, initTemp: 80 });
+          Object.assign(state.s2.cups[0], { mass: 225, initTemp: 80 });
+          Object.assign(state.s2.cups[1], { mass: 50, initTemp: 10 });
+          Object.assign(state.s2.cups[2], { mass: 50, initTemp: 20 });
         } else if (p === 'two-equal') {
           state.s2.cupCount = 2;
           Object.assign(state.s2.cups[0], { mass: 150, initTemp: 20 });
           Object.assign(state.s2.cups[1], { mass: 150, initTemp: 80 });
-        } else {
+        } else if (p === 'two-cold-outer') {
           state.s2.cupCount = 2;
           Object.assign(state.s2.cups[0], { mass: 250, initTemp: 20 });
           Object.assign(state.s2.cups[1], { mass: 50, initTemp: 80 });
+        } else if (p === 'two-hot-outer') {
+          state.s2.cupCount = 2;
+          Object.assign(state.s2.cups[0], { mass: 250, initTemp: 80 });
+          Object.assign(state.s2.cups[1], { mass: 50, initTemp: 20 });
         }
         resetS2();
         syncControlsFromState();
