@@ -305,8 +305,16 @@
   }
 
   function step(state, dtReal) {
-    state.animClock += dtReal;
     const safeDt = Math.min(dtReal, 0.05);
+    const isPaused =
+      (state.scenario === 'solid-contact' && state.s1.paused) ||
+      (state.scenario === 'mix-equilibrium' && state.s2.paused) ||
+      state.inspectTime !== null;
+
+    if (!isPaused) {
+      state.animClock += safeDt;
+    }
+
     if (state.scenario === 'solid-contact') {
       stepSolidContact(state, safeDt);
     } else if (state.scenario === 'mix-equilibrium') {
