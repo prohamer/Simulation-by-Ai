@@ -110,7 +110,7 @@
 
   const state = {
     scenario: 'solid-contact', // 'solid-contact' | 'mix-equilibrium' | 'specific-heat'
-    theme: 'light',
+    theme: 'dark',
     viewMode: 'macro', // 'macro' | 'micro'
     speed: 1,
     showHeatArrows: true,
