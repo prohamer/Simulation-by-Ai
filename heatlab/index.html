@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>熱量、比熱與熱平衡實驗室</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">🔥</div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>熱量、比熱與熱平衡</h1>
+            <button id="btn-help" class="help-btn" title="操作說明與教材對應" aria-label="使用說明">?</button>
+          </div>
+          <span class="brand-sub">5·2 熱平衡・固液混合・比熱探究實驗</span>
+        </div>
+      </div>
+
+      <!-- Scenario Tabs -->
+      <nav class="scenario-tabs" role="tablist" aria-label="模擬場景">
+        <button class="tab-btn active" data-scenario="solid-contact" role="tab" aria-selected="true">
+          1. 固體接觸熱平衡
+        </button>
+        <button class="tab-btn" data-scenario="mix-equilibrium" role="tab" aria-selected="false">
+          2. 固液接觸與液體混合
+        </button>
+        <button class="tab-btn" data-scenario="specific-heat" role="tab" aria-selected="false">
+          3. 實驗：比熱探究
+        </button>
+      </nav>
+
+      <!-- Global Quick Actions -->
+      <div class="topbar-actions">
+        <button id="btn-view-mode" class="pill-btn" title="切換微觀粒子熱運動／巨觀熱感視圖">
+          <span class="btn-dot"></span>
+          <span id="view-mode-label">巨觀熱感視圖</span>
+        </button>
+        <button id="btn-reset" class="icon-btn" title="重置目前場景" aria-label="重置場景">↺</button>
+        <button id="btn-theme" class="icon-btn" title="切換深色／淺色模式" aria-label="切換主題">
+          <span id="theme-icon">🌙</span>
+        </button>
+        <button id="btn-fullscreen" class="icon-btn" title="切換全螢幕" aria-label="全螢幕">⛶</button>
+        <button id="btn-toggle-sidebar" class="icon-btn" title="收合／展開右側控制欄" aria-label="收合右側欄" aria-expanded="true">◨</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left/Center Stage Area -->
+      <section class="stage-area">
+        <div class="stage-split">
+          <!-- Interactive Apparatus Canvas Panel -->
+          <div class="canvas-panel" id="canvas-wrapper">
+            <canvas id="sim-canvas"></canvas>
+
+            <!-- Top Floating Overlay Header (prevents overlap on narrow widths) -->
+            <div class="canvas-overlay-header">
+              <div class="canvas-overlay-top">
+                <label class="chip-toggle">
+                  <input type="checkbox" id="chk-heat-arrows" checked />
+                  <span>熱流箭頭</span>
+                </label>
+                <label class="chip-toggle">
+                  <input type="checkbox" id="chk-temp-labels" checked />
+                  <span>溫度標籤</span>
+                </label>
+                <label class="chip-toggle hidden" id="wrap-stirrer-toggle">
+                  <input type="checkbox" id="chk-stirrer" checked />
+                  <span>持續上下攪拌</span>
+                </label>
+              </div>
+
+              <div class="canvas-overlay-topright">
+                <div class="time-badge" id="time-badge">⏱ 0.00 分</div>
+                <div class="speed-group" role="group" aria-label="模擬倍速">
+                  <button class="speed-btn active" data-speed="1">1×</button>
+                  <button class="speed-btn" data-speed="2">2×</button>
+                  <button class="speed-btn" data-speed="5">5×</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Snapshot Replay Banner (when inspecting a point on the chart) -->
+            <div class="snapshot-banner hidden" id="snapshot-banner" role="status" aria-live="polite">
+              <span id="snapshot-banner-text">📸 情境快照：t = 0.00 分</span>
+              <button id="btn-exit-snapshot" class="mini-pill" type="button">▶ 返回即時畫面</button>
+            </div>
+
+            <!-- Transparent Prediction Lock (Canvas stays 100% visible) -->
+            <div class="prediction-lock hidden" id="prediction-lock" aria-live="polite">
+              <div class="prediction-lock-pill">🔒 先觀察畫面，在右側任務卡選好你的預測</div>
+            </div>
+
+            <!-- Bottom Floating Action Bar -->
+            <div class="canvas-action-bar" id="canvas-action-bar">
+              <!-- Scenario 1 actions -->
+              <div class="action-group" data-for="solid-contact">
+                <button id="btn-s1-contact" class="primary-pill">🧲 開始接觸</button>
+                <button id="btn-s1-pause" class="secondary-pill" disabled>⏸ 暫停</button>
+                <button id="btn-s1-reset" class="secondary-pill">↺ 重設</button>
+              </div>
+
+              <!-- Scenario 2 actions -->
+              <div class="action-group hidden" data-for="mix-equilibrium">
+                <button id="btn-s2-start" class="primary-pill">💧 投入杯中</button>
+                <button id="btn-s2-pause" class="secondary-pill" disabled>⏸ 暫停</button>
+                <button id="btn-s2-reset" class="secondary-pill">↺ 重設</button>
+              </div>
+
+              <!-- Scenario 3 actions -->
+              <div class="action-group hidden" data-for="specific-heat">
+                <button id="btn-s3-heat" class="primary-pill">🔥 點燃酒精燈</button>
+                <button id="btn-s3-save" class="secondary-pill" title="將目前曲線保留在圖表中，方便下一次實驗疊圖比較">📌 保留此曲線</button>
+                <button id="btn-s3-reset" class="secondary-pill">↺ 重設實驗</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Graph & Data Panel -->
+          <div class="chart-panel">
+            <div class="chart-header">
+              <div class="chart-title-wrap">
+                <h2 id="chart-title">溫度－時間關係圖</h2>
+                <span class="chart-subtitle" id="chart-subtitle">觀察高溫與低溫物體趨近熱平衡的過程</span>
+              </div>
+              <div class="chart-tools">
+                <button id="btn-chart-yaxis" class="mini-pill hidden" title="切換縱軸顯示上升溫度 ΔT 或實際溫度 T">縱軸：ΔT</button>
+                <button id="btn-clear-saved" class="mini-pill danger hidden" title="清除所有已保留的疊圖曲線">清除疊圖</button>
+              </div>
+            </div>
+
+            <div class="chart-canvas-wrap">
+              <canvas id="chart-canvas"></canvas>
+            </div>
+
+            <!-- Live Energy / Data Summary Box under Chart -->
+            <div class="metrics-box" id="metrics-box">
+              <!-- Populated dynamically per scenario -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Dynamic Phenomenon Narrator -->
+        <div class="narrator-bar" id="narrator-bar" role="status" aria-live="polite">
+          <span class="narrator-badge" id="narrator-badge">現象觀察</span>
+          <p class="narrator-text" id="narrator-text">調整右側參數後，點擊「開始接觸」或直接拖曳方塊 A 靠攏方塊 B，觀察兩物體如何透過熱轉移達到熱平衡。</p>
+        </div>
+      </section>
+
+      <!-- Right Sidebar Controls -->
+      <aside class="sidebar" id="sidebar" aria-label="參數設定與控制面板">
+        <div class="sidebar-scroll">
+
+          <!-- ========== COLLAPSIBLE GUIDED TASK CARD DOCK ========== -->
+          <div class="task-dock" id="task-dock">
+            <div class="task-dock-header" id="task-dock-header">
+              <button type="button" class="task-toggle-btn" id="btn-task-toggle" aria-expanded="false">
+                <span class="task-toggle-icon" id="task-toggle-icon">▸</span>
+                <span class="task-dock-title">🧭 任務卡</span>
+                <span class="task-progress-pill" id="task-progress-pill">0/11</span>
+              </button>
+              <button type="button" class="mini-pill records-btn" id="btn-open-records" title="查看各關星等、換機碼與學習證書">📋 紀錄</button>
+            </div>
+            <div class="task-dock-body hidden" id="task-dock-body">
+              <!-- Populated dynamically by js/tasks.js -->
+            </div>
+          </div>
+
+          <!-- ========== SCENARIO 1 CONTROLS ========== -->
+          <div class="ctrl-section" data-ctrl="solid-contact">
+            <div class="panel-card">
+              <div class="card-title">課本情境快速預設</div>
+              <div class="preset-grid">
+                <button class="preset-btn active" data-s1-preset="textbook">📘 圖 5-6 標準對照</button>
+                <button class="preset-btn" data-s1-preset="same-mat-diff-mass">⚖️ 同材質不同質量</button>
+                <button class="preset-btn" data-s1-preset="diff-mat-same-mass">🔬 同質量不同比熱</button>
+                <button class="preset-btn" data-s1-preset="iron-glass">🧊 鐵塊 vs 玻璃塊</button>
+              </div>
+            </div>
+
+            <div class="panel-card block-a-card">
+              <div class="card-title-row">
+                <span class="card-title"><span class="color-dot dot-a"></span>物體 A（上方／左側）</span>
+                <span class="spec-badge" id="s1-a-spec">S = 0.107</span>
+              </div>
+              <div class="field-row">
+                <label for="s1-a-mat">材質</label>
+                <select id="s1-a-mat"></select>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header">
+                  <label for="s1-a-mass">質量 M<sub>A</sub></label>
+                  <span class="slider-val" id="s1-a-mass-val">200 g</span>
+                </div>
+                <input type="range" id="s1-a-mass" min="50" max="500" step="10" value="200" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-header">
+                  <label for="s1-a-temp">初溫 T<sub>A</sub></label>
+                  <span class="slider-val" id="s1-a-temp-val">80 ℃</span>
+                </div>
+                <input type="range" id="s1-a-temp" min="0" max="100" step="1" value="80" />
+              </div>
+            </div>
+
+            <div class="panel-card block-b-card">
+              <div class="card-title-row">
+                <span class="card-title"><span class="color-dot dot-b"></span>物體 B（下方／右側）</span>
+                <span class="spec-badge" id="s1-b-spec">S = 0.107</span>
+              </div>
+              <div class="field-row">
+                <label for="s1-b-mat">材質</label>
+                <select id="s1-b-mat"></select>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header">
+                  <label for="s1-b-mass">質量 M<sub>B</sub></label>
+                  <span class="slider-val" id="s1-b-mass-val">200 g</span>
+                </div>
+                <input type="range" id="s1-b-mass" min="50" max="500" step="10" value="200" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-header">
+                  <label for="s1-b-temp">初溫 T<sub>B</sub></label>
+                  <span class="slider-val" id="s1-b-temp-val">20 ℃</span>
+                </div>
+                <input type="range" id="s1-b-temp" min="0" max="100" step="1" value="20" />
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-title">接觸方式與環境條件</div>
+              <div class="segmented" id="s1-layout-seg">
+                <button class="seg-btn active" data-layout="vertical">上下疊放（圖 5-6）</button>
+                <button class="seg-btn" data-layout="horizontal">左右並排</button>
+              </div>
+              <label class="switch-row">
+                <span>理想絕熱系統（無熱量散失）</span>
+                <input type="checkbox" id="s1-insulated" checked />
+              </label>
+            </div>
+          </div>
+
+          <!-- ========== SCENARIO 2 CONTROLS ========== -->
+          <div class="ctrl-section hidden" data-ctrl="mix-equilibrium">
+            <div class="panel-card">
+              <div class="card-title">實驗子模式</div>
+              <div class="segmented" id="s2-submode-seg">
+                <button class="seg-btn active" data-submode="solid-liquid">🧊 固體投入液體</button>
+                <button class="seg-btn" data-submode="liquid-mix">🥤 多杯水混合</button>
+              </div>
+            </div>
+
+            <!-- Submode A: Solid in Liquid (1~3 solids) -->
+            <div id="s2-sl-controls">
+              <div class="panel-card">
+                <div class="card-title">課本與進階情境預設</div>
+                <div class="preset-grid">
+                  <button class="preset-btn active" data-s2-preset="mungbean">🥣 單顆不鏽鋼冰塊</button>
+                  <button class="preset-btn" data-s2-preset="three-ice">🧊 三顆不鏽鋼冰塊</button>
+                  <button class="preset-btn" data-s2-preset="hot-cold-two">🔥 一熱一冷雙金屬</button>
+                  <button class="preset-btn" data-s2-preset="three-metals">🧪 鐵鋁銅三金屬入水</button>
+                </div>
+              </div>
+
+              <div class="panel-card">
+                <div class="card-title-row">
+                  <span class="card-title">投入固體數量</span>
+                  <div class="segmented compact three-col" id="s2-solid-count-seg">
+                    <button class="seg-btn active" data-solids="1">1 個</button>
+                    <button class="seg-btn" data-solids="2">2 個</button>
+                    <button class="seg-btn" data-solids="3">3 個</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel-card block-a-card">
+                <div class="card-title-row">
+                  <span class="card-title"><span class="color-dot dot-a"></span>杯中液體</span>
+                  <span class="spec-badge" id="s2-liq-spec">S = 1.00</span>
+                </div>
+                <div class="field-row">
+                  <label for="s2-liq-mat">液體種類</label>
+                  <select id="s2-liq-mat"></select>
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="s2-liq-mass">質量 M<sub>液</sub></label>
+                    <span class="slider-val" id="s2-liq-mass-val">250 g</span>
+                  </div>
+                  <input type="range" id="s2-liq-mass" min="50" max="500" step="10" value="250" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="s2-liq-temp">初溫 T<sub>液</sub></label>
+                    <span class="slider-val" id="s2-liq-temp-val">85 ℃</span>
+                  </div>
+                  <input type="range" id="s2-liq-temp" min="5" max="95" step="1" value="85" />
+                </div>
+              </div>
+
+              <div class="panel-card block-b-card" id="s2-sol1-card">
+                <div class="card-title-row">
+                  <span class="card-title"><span class="color-dot dot-sol1"></span>固體 1</span>
+                  <span class="spec-badge" id="s2-sol1-spec">S = 0.12</span>
+                </div>
+                <div class="field-row">
+                  <label for="s2-sol1-mat">材質</label>
+                  <select id="s2-sol1-mat"></select>
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="s2-sol1-mass">質量 M<sub>1</sub></label>
+                    <span class="slider-val" id="s2-sol1-mass-val">150 g</span>
+                  </div>
+                  <input type="range" id="s2-sol1-mass" min="20" max="400" step="10" value="150" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="s2-sol1-temp">初溫 T<sub>1</sub></label>
+                    <span class="slider-val" id="s2-sol1-temp-val">0 ℃</span>
+                  </div>
+                  <input type="range" id="s2-sol1-temp" min="-10" max="100" step="1" value="0" />
+                </div>
+              </div>
+
+              <div class="panel-card solid-2-card hidden" id="s2-sol2-card">
+                <div class="card-title-row">
+                  <span class="card-title"><span class="color-dot dot-sol2"></span>固體 2</span>
+                  <span class="spec-badge" id="s2-sol2-spec">S = 0.107</span>
+                </div>
+                <div class="field-row">
+                  <label for="s2-sol2-mat">材質</label>
+                  <select id="s2-sol2-mat"></select>
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="s2-sol2-mass">質量 M<sub>2</sub></label>
+                    <span class="slider-val" id="s2-sol2-mass-val">100 g</span>
+                  </div>
+                  <input type="range" id="s2-sol2-mass" min="20" max="400" step="10" value="100" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="s2-sol2-temp">初溫 T<sub>2</sub></label>
+                    <span class="slider-val" id="s2-sol2-temp-val">0 ℃</span>
+                  </div>
+                  <input type="range" id="s2-sol2-temp" min="-10" max="100" step="1" value="0" />
+                </div>
+              </div>
+
+              <div class="panel-card solid-3-card hidden" id="s2-sol3-card">
+                <div class="card-title-row">
+                  <span class="card-title"><span class="color-dot dot-sol3"></span>固體 3</span>
+                  <span class="spec-badge" id="s2-sol3-spec">S = 0.092</span>
+                </div>
+                <div class="field-row">
+                  <label for="s2-sol3-mat">材質</label>
+                  <select id="s2-sol3-mat"></select>
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="s2-sol3-mass">質量 M<sub>3</sub></label>
+                    <span class="slider-val" id="s2-sol3-mass-val">100 g</span>
+                  </div>
+                  <input type="range" id="s2-sol3-mass" min="20" max="400" step="10" value="100" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="s2-sol3-temp">初溫 T<sub>3</sub></label>
+                    <span class="slider-val" id="s2-sol3-temp-val">0 ℃</span>
+                  </div>
+                  <input type="range" id="s2-sol3-temp" min="-10" max="100" step="1" value="0" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Submode B: Liquid Mixing -->
+            <div id="s2-lm-controls" class="hidden">
+              <div class="panel-card">
+                <div class="card-title">課本情境快速預設</div>
+                <div class="preset-grid">
+                  <button class="preset-btn active" data-s2m-preset="example51">📘 例題 5-1（三杯水→60℃）</button>
+                  <button class="preset-btn" data-s2m-preset="two-equal">⚖️ 兩杯等量冷熱水</button>
+                  <button class="preset-btn" data-s2m-preset="two-unequal">🧪 少量熱水＋大量冷水</button>
+                </div>
+              </div>
+
+              <div class="panel-card">
+                <div class="card-title-row">
+                  <span class="card-title">混合杯數</span>
+                  <div class="segmented compact" id="s2-cup-count-seg">
+                    <button class="seg-btn" data-cups="2">2 杯</button>
+                    <button class="seg-btn active" data-cups="3">3 杯</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel-card cup-card" id="s2-cup1-card">
+                <div class="card-title"><span class="color-dot dot-cup1"></span>甲杯（水）</div>
+                <div class="slider-field">
+                  <div class="slider-header"><label>質量</label><span class="slider-val" id="s2-c1-m-val">50 g</span></div>
+                  <input type="range" id="s2-c1-m" min="25" max="300" step="5" value="50" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header"><label>初溫</label><span class="slider-val" id="s2-c1-t-val">10 ℃</span></div>
+                  <input type="range" id="s2-c1-t" min="0" max="100" step="1" value="10" />
+                </div>
+              </div>
+
+              <div class="panel-card cup-card" id="s2-cup2-card">
+                <div class="card-title"><span class="color-dot dot-cup2"></span>乙杯（水）</div>
+                <div class="slider-field">
+                  <div class="slider-header"><label>質量</label><span class="slider-val" id="s2-c2-m-val">50 g</span></div>
+                  <input type="range" id="s2-c2-m" min="25" max="300" step="5" value="50" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header"><label>初溫</label><span class="slider-val" id="s2-c2-t-val">20 ℃</span></div>
+                  <input type="range" id="s2-c2-t" min="0" max="100" step="1" value="20" />
+                </div>
+              </div>
+
+              <div class="panel-card cup-card" id="s2-cup3-card">
+                <div class="card-title"><span class="color-dot dot-cup3"></span>丙杯（水）</div>
+                <div class="slider-field">
+                  <div class="slider-header"><label>質量</label><span class="slider-val" id="s2-c3-m-val">225 g</span></div>
+                  <input type="range" id="s2-c3-m" min="25" max="300" step="5" value="225" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header"><label>初溫</label><span class="slider-val" id="s2-c3-t-val">80 ℃</span></div>
+                  <input type="range" id="s2-c3-t" min="0" max="100" step="1" value="80" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ========== SCENARIO 3 CONTROLS ========== -->
+          <div class="ctrl-section hidden" data-ctrl="specific-heat">
+            <div class="panel-card">
+              <div class="card-title">實驗 5·2 假設驗證預設</div>
+              <div class="preset-grid">
+                <button class="preset-btn active" data-s3-preset="hyp1">1️⃣ 假設1：100g 水</button>
+                <button class="preset-btn" data-s3-preset="hyp2">2️⃣ 假設2：100g vs 200g 水</button>
+                <button class="preset-btn" data-s3-preset="hyp3">3️⃣ 假設3：100g 水 vs 甘油</button>
+                <button class="preset-btn" data-s3-preset="sand-water">🏖️ 100g 沙 vs 100g 水</button>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-title-row">
+                <span class="card-title">實驗組數</span>
+                <div class="segmented compact" id="s3-mode-seg">
+                  <button class="seg-btn active" data-beakers="1">單杯實驗</button>
+                  <button class="seg-btn" data-beakers="2">雙杯同步對照</button>
+                </div>
+              </div>
+              <div class="slider-field" style="margin-top: 10px;">
+                <div class="slider-header">
+                  <label for="s3-power">穩定熱源功率 P</label>
+                  <span class="slider-val" id="s3-power-val">500 cal/分</span>
+                </div>
+                <input type="range" id="s3-power" min="200" max="1000" step="50" value="500" />
+              </div>
+              <div class="slider-field">
+                <div class="slider-header">
+                  <label for="s3-init-temp">起始溫度 T<sub>0</sub></label>
+                  <span class="slider-val" id="s3-init-temp-val">25 ℃</span>
+                </div>
+                <input type="range" id="s3-init-temp" min="15" max="40" step="1" value="25" />
+              </div>
+            </div>
+
+            <div class="panel-card block-a-card">
+              <div class="card-title-row">
+                <span class="card-title"><span class="color-dot dot-b1"></span>燒杯 1（實驗組 A）</span>
+                <span class="spec-badge" id="s3-b1-spec">S = 1.00</span>
+              </div>
+              <div class="field-row">
+                <label for="s3-b1-mat">物質種類</label>
+                <select id="s3-b1-mat"></select>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header">
+                  <label for="s3-b1-mass">物質質量 M<sub>1</sub></label>
+                  <span class="slider-val" id="s3-b1-mass-val">100 g</span>
+                </div>
+                <input type="range" id="s3-b1-mass" min="50" max="300" step="25" value="100" />
+              </div>
+            </div>
+
+            <div class="panel-card block-b-card hidden" id="s3-b2-card">
+              <div class="card-title-row">
+                <span class="card-title"><span class="color-dot dot-b2"></span>燒杯 2（對照組 B）</span>
+                <span class="spec-badge" id="s3-b2-spec">S = 0.58</span>
+              </div>
+              <div class="field-row">
+                <label for="s3-b2-mat">物質種類</label>
+                <select id="s3-b2-mat"></select>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header">
+                  <label for="s3-b2-mass">物質質量 M<sub>2</sub></label>
+                  <span class="slider-val" id="s3-b2-mass-val">100 g</span>
+                </div>
+                <input type="range" id="s3-b2-mass" min="50" max="300" step="25" value="100" />
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-title">每分鐘數據紀錄表（0～5 分）</div>
+              <div class="data-table-wrap" id="s3-data-table"></div>
+            </div>
+          </div>
+
+          <!-- Formula Reference Footer Card -->
+          <div class="panel-card formula-card">
+            <div class="card-title">核心公式速查</div>
+            <div class="formula-box">
+              <div class="formula-main">H = M × S × ΔT</div>
+              <div class="formula-sub">熱量 (cal) ＝ 質量 (g) × 比熱 (cal/g·℃) × 溫差 (℃)</div>
+              <div class="formula-eq">熱平衡（無散失）：H<sub>放</sub> ＝ H<sub>吸</sub></div>
+            </div>
+          </div>
+
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Help Modal -->
+  <div class="modal-backdrop hidden" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="help-modal-title">使用說明與教材對應（第 5 章 5·2 熱量與比熱）</h2>
+        <button id="btn-close-help" class="icon-btn" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <h3>1. 固體接觸熱平衡（對應 圖 5-6）</h3>
+        <p>可自由調整兩個固體方塊的材質（比熱）、質量與初溫。點擊「開始接觸」或直接拖曳方塊 A 靠攏方塊 B，觀察熱能由高溫往低溫轉移、兩條曲線交會於水平平衡溫度線 <code>T</code>。切換至「微觀粒子視圖」可觀察粒子振動能量的碰撞傳遞。</p>
+        <h3>2. 固液接觸與液體混合（對應 5·2 暖身操 & 例題 5-1）</h3>
+        <p>包含「不鏽鋼冰塊投入熱湯」與「2～3 杯水混合」兩種情境。驗證高比熱的水降溫幅度小，以及多杯水混合後的熱平衡溫度必介於最高溫與最低溫之間。</p>
+        <h3>3. 實驗 5·2：比熱探究（對應 p.141–143）</h3>
+        <p>以穩定熱源（預設 500 cal/分）加熱物質，每 1 分鐘自動記錄上升溫度 ΔT 並繪製關係圖。可選擇「雙杯同步對照」或點擊「保留此曲線」進行疊圖比較，直接驗證 100g 甘油、100g 水、200g 水的斜率差異。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Records, Transfer Code & PNG Certificate Modal -->
+  <div class="modal-backdrop hidden" id="records-modal" role="dialog" aria-modal="true" aria-labelledby="records-modal-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2 id="records-modal-title">📋 我的學習紀錄與證書</h2>
+        <button id="btn-close-records" class="icon-btn" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body" id="records-modal-body">
+        <!-- Populated dynamically by js/records.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script src="js/materials.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/chart.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/sketch-layer.js"></script>
+  <script src="js/records.js"></script>
+  <script src="js/tasks.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
