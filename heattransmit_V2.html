@@ -1,0 +1,1280 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>雙物質熱傳導模擬器</title>
+<style>
+:root{
+  --bg:#fdf6e3; --card:#fffaf0; --line:#e3d9c2; --ink:#2b2b2b; --muted:#7a7366;
+  --accent:#b5651d; --A:#b5651d; --B:#2a8f8a; --btn:#fff; --btn-h:#f3ead6; --if:#8e44ad;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",Arial,sans-serif;font-size:14px;line-height:1.35}
+.app{max-width:1280px;margin:0 auto;padding:6px 10px 8px}
+body.scene2 .s1, body:not(.scene2) .s2{display:none!important}
+
+/* 頂列 */
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-bottom:5px}
+.topbar h1{font-size:17px;margin:0;font-weight:700;white-space:nowrap}
+.topbar h1 small{font-size:12px;font-weight:400;color:var(--muted);margin-left:4px}
+.actions{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+button{font:inherit;font-size:13px;padding:3px 10px;border:1px solid var(--line);background:var(--btn);border-radius:6px;cursor:pointer;color:var(--ink);line-height:1.35}
+button:hover{background:var(--btn-h)}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;min-width:96px}
+button.primary:hover{background:var(--accent);filter:brightness(1.08)}
+button.toggle[aria-pressed="true"]{background:#efe2c4;border-color:#cdb78a}
+button.icon{padding:2px 8px;font-size:16px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#fff;flex:none}
+.seg button{border:none;border-radius:0;padding:3px 12px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--accent);color:#fff}
+.seg.mini button{padding:1px 8px;font-size:12px}
+
+/* 物質卡 */
+.materials{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px;margin-bottom:5px;align-items:start}
+.mat-card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:7px;padding:2px 8px}
+.mat-head{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:30px}
+.mat-toggle{border:none;background:none;padding:2px 4px;display:flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap;border-radius:5px}
+.mat-toggle:hover{background:var(--btn-h)}
+.chev{display:inline-block;transition:transform .15s;font-size:10px;color:var(--muted);width:10px}
+.mat-card.open .chev{transform:rotate(90deg)}
+.mat-name{font-weight:400;color:var(--muted);font-size:12.5px}
+.mat-name b{color:var(--c);font-weight:700}
+.ctl-inline{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;flex:1 1 300px;min-width:0}
+.grp{display:flex;align-items:center;gap:5px;flex:1 1 140px;min-width:0;min-height:28px}
+.grp label{font-size:12.5px;color:var(--muted);white-space:nowrap}
+input[type=range]{flex:1;min-width:50px;margin:0;accent-color:var(--accent)}
+input[type=range]:disabled{opacity:.4}
+output{min-width:50px;text-align:right;font-variant-numeric:tabular-nums;font-size:12.5px;white-space:nowrap}
+.mat-body{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;align-items:center;padding:4px 0 4px 20px;border-top:1px dashed var(--line);margin-top:2px}
+.mat-body[hidden]{display:none}
+.mat-body > label{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.mat-body .ctl{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+.mat-body output{min-width:96px}
+.unit{font-size:12px;color:var(--muted);white-space:nowrap}
+input.num{width:66px;font:inherit;font-size:12.5px;padding:1px 4px;border:1px solid var(--line);border-radius:5px;background:#fff}
+input.num:disabled{opacity:.5}
+button.mini{padding:1px 8px;font-size:12px}
+select{font:inherit;font-size:13px;padding:1px 4px;border:1px solid var(--line);border-radius:5px;background:#fff}
+
+/* 模擬區 */
+.sim{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:5px}
+.canvas-wrap{background:#fff;border:1px solid var(--line);border-radius:7px;overflow:hidden;line-height:0}
+#sim{display:block;width:100%;touch-action:pan-y}
+.chart-panel{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:4px 6px;display:flex;flex-direction:column;min-height:0;gap:2px}
+.chart-head{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.chart-title{font-weight:700;font-size:13px}
+#chart1{flex:3 1 0;width:100%;min-height:90px;display:block}
+#chart2{flex:2 1 0;width:100%;min-height:70px;display:block}
+.legend{font-size:12px;display:flex;flex-direction:column;gap:1px;font-variant-numeric:tabular-nums;padding-top:2px}
+.legend .k{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:4px}
+#legX:empty{display:none}
+#legX{color:var(--if)}
+.statusbar{display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 12px;font-size:12.5px;color:var(--muted);padding:4px 2px 0}
+#hoverInfo{color:var(--ink)}
+
+@media (max-width:760px){
+  .materials{grid-template-columns:minmax(0,1fr)}
+  .sim{grid-template-columns:minmax(0,1fr)}
+  .chart-panel{height:250px}
+  body.scene2 .chart-panel{height:400px}
+  .topbar h1{white-space:normal}
+  .actions{margin-left:0}
+}
+
+/* 進階設定 */
+#adv{position:fixed;inset:46px 12px auto auto;margin:0;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 58px);overflow:auto;border:1px solid var(--line);border-radius:10px;padding:0;background:#fffdf7;box-shadow:0 8px 28px rgba(0,0,0,.18);color:var(--ink);z-index:10}
+.adv-head{display:flex;justify-content:space-between;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fffdf7;z-index:1}
+.adv-head h3{margin:0;font-size:15px}
+.adv-head button{border:none;background:none;font-size:16px;padding:0 4px}
+.adv-body{padding:8px 12px;display:flex;flex-direction:column;gap:10px}
+.adv-sec h4{margin:0 0 4px;font-size:13px}
+.adv-sec h4 small{font-weight:400;color:var(--muted)}
+.radio{display:flex;gap:6px;align-items:flex-start;font-size:13px;margin:3px 0;cursor:pointer}
+.radio input{margin-top:3px}
+.note{font-size:12px;color:var(--muted);margin:4px 0 0;background:#f7efdc;padding:6px 8px;border-radius:6px;line-height:1.5}
+.adv-row{display:flex;align-items:center;gap:8px}
+.adv-row label{font-size:13px;white-space:nowrap;min-width:92px}
+.adv-row.is-disabled{opacity:.45}
+.sub{font-size:11.5px;color:var(--muted);margin:2px 0 0 100px}
+.check{display:flex;gap:6px;align-items:center;font-size:13px;cursor:pointer}
+#help{width:min(560px,calc(100vw - 24px));max-height:calc(100vh - 40px);overflow:auto;border:1px solid var(--line);border-radius:10px;padding:0;background:#fffdf7;color:var(--ink);box-shadow:0 8px 28px rgba(0,0,0,.2)}
+#help::backdrop{background:rgba(0,0,0,.25)}
+.help-body{padding:6px 14px 12px;font-size:13.5px;line-height:1.6}
+.help-body h4{margin:10px 0 2px;font-size:14px;color:var(--accent)}
+.help-body ul{margin:0;padding-left:20px}
+.help-body li{margin:2px 0}
+.credit{margin:12px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.credit a{color:var(--accent)}
+.adv-foot{display:flex;justify-content:flex-end;padding:7px 12px;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <h1>雙物質熱傳導微觀模擬</h1>
+    <div class="seg" id="sceneSeg">
+      <button data-s="1" class="on">① 熱傳導</button>
+      <button data-s="2">② 熱平衡</button>
+    </div>
+    <div class="actions">
+      <button id="runBtn" class="primary">▶ 開始模擬</button>
+      <button id="resetBtn">↺ 回復初始設定</button>
+      <button id="srcSyncBtn" class="toggle s1" aria-pressed="false" title="同步 A、B 的溫控功率、溫控區位置與寬度">熱源同步：關</button>
+      <button id="tSyncBtn" class="toggle s1" aria-pressed="false" title="同步 A、B 的目標溫度">溫控同步：關</button>
+      <button id="heatBtn" class="toggle s1" aria-pressed="false">停止溫控</button>
+      <button id="sepBtn" class="s2" disabled>分開</button>
+      <button id="helpBtn" class="icon" title="使用說明" aria-label="使用說明">？</button>
+      <button id="gearBtn" class="icon" title="進階設定" aria-label="進階設定">⚙</button>
+    </div>
+  </header>
+
+  <section class="materials" id="materials"></section>
+
+  <main class="sim">
+    <div class="canvas-wrap"><canvas id="sim"></canvas></div>
+    <aside class="chart-panel">
+      <div class="chart-head">
+        <span class="chart-title" id="chartTitle1"></span>
+        <div class="seg mini s1" id="tabSeg"><button data-t="x" class="on">位置</button><button data-t="t">時間</button></div>
+      </div>
+      <canvas id="chart1"></canvas>
+      <div class="chart-head s2"><span class="chart-title" id="chartTitle2"></span></div>
+      <canvas id="chart2" class="s2"></canvas>
+      <div class="legend">
+        <div><span class="k" style="background:var(--A)"></span><span id="legA"></span></div>
+        <div><span class="k" style="background:var(--B)"></span><span id="legB"></span></div>
+        <div id="legX"></div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="statusbar">
+    <span id="hoverInfo"></span>
+    <span id="statusInfo"></span>
+  </div>
+  <div class="statusbar">
+    <span class="s1">拖曳溫控區可移動位置，拖曳左右邊緣可調整寬度；溫控區以「功率」為上限，把溫度推向目標溫度（低於目標就加熱、高於目標就冷卻）</span>
+    <span class="s2">溫度沿用場景①；可用「整塊套用」把物質設為均勻初溫，再按「接觸並開始」</span>
+  </div>
+</div>
+
+<template id="cardTpl">
+  <div class="mat-card">
+    <div class="mat-head">
+      <button class="mat-toggle" data-k="toggle" aria-expanded="false" title="展開／收合物質設定">
+        <span class="chev">▶</span><span data-k="title"></span> <span class="mat-name" data-k="matName"></span>
+      </button>
+      <div class="ctl-inline s1">
+        <div class="grp"><label>功率</label><input type="range" data-k="P" min="0" max="3000" step="10"><output data-k="POut"></output></div>
+        <div class="grp"><label>目標溫度</label><input type="range" data-k="Tset" min="0" max="1000" step="1"><output data-k="TsetOut"></output></div>
+      </div>
+      <div class="ctl-inline s2">
+        <div class="grp"><label>初溫</label><input type="range" data-k="init" min="0" max="1000" step="1"><output data-k="initOut"></output>
+          <button class="mini" data-k="apply" title="把整塊物質設為這個均勻溫度">整塊套用</button></div>
+      </div>
+    </div>
+    <div class="mat-body" data-k="body" hidden>
+      <label>材質</label>
+      <div class="ctl"><select data-k="mat"></select></div>
+      <label>導熱係數</label>
+      <div class="ctl"><input type="range" data-k="cond" min="0" max="1000" step="1"><output data-k="condOut"></output></div>
+      <label>密度／比熱</label>
+      <div class="ctl"><input type="number" class="num" data-k="rho" min="0.01" max="30" step="0.01"><span class="unit">g/cm³</span>
+        <input type="number" class="num" data-k="cs" min="0.01" max="10" step="0.001"><span class="unit">J/(g·K)</span></div>
+      <label>高度（質量）</label>
+      <div class="ctl"><input type="range" data-k="rows" min="2" max="12" step="1"><output data-k="rowsOut"></output></div>
+      <label>熱散失 h</label>
+      <div class="ctl"><button class="toggle mini" data-k="adia" aria-pressed="true" title="絕熱：h = 0；再按一次恢復原本的 h">絕熱</button>
+        <input type="range" data-k="h" min="0" max="100" step="1">
+        <input type="number" class="num" data-k="hNum" min="0" max="1000" step="0.5"><span class="unit">W/(m²·K)</span></div>
+    </div>
+  </div>
+</template>
+
+<dialog id="help">
+  <div class="adv-head"><h3>？ 使用說明</h3><button id="helpClose" aria-label="關閉">✕</button></div>
+  <div class="help-body">
+    <section>
+      <h4>場景① 熱傳導</h4>
+      <ul>
+        <li><b>開始模擬</b>：A、B 兩塊物質各自從「溫控區」傳熱，兩者互不接觸，用來比較不同材質、質量的傳熱快慢。</li>
+        <li><b>功率／目標溫度</b>：溫控區以「功率」為上限，把溫度推向目標溫度。低於目標就加熱，高於目標就冷卻，到達後維持。</li>
+        <li><b>溫控區</b>：拖曳中間可移動位置，拖曳左右邊緣可調整寬度。功率固定時，加寬只會把熱分散到更大範圍。</li>
+        <li><b>熱源同步</b>：同步 A、B 的功率、溫控區位置與寬度。<b>溫控同步</b>：同步目標溫度。兩者可分開使用。</li>
+        <li><b>停止溫控</b>：關閉溫控區，觀察熱在物質內部自行擴散；絕熱時平均溫度會維持不變。</li>
+      </ul>
+    </section>
+    <section>
+      <h4>物質卡（點 ▶ 展開）</h4>
+      <ul>
+        <li><b>材質</b>：內建導熱係數、密度與比熱；手動修改任一數值會變成「自訂」。</li>
+        <li><b>高度（質量）</b>：每顆粒子代表 1 cm³ 小方塊，層數越多質量越大。同功率加熱時，質量大的升溫較慢（Q = msΔT）。</li>
+        <li><b>熱散失 h</b>：按「絕熱」時 h = 0；再按一次恢復原本的值，也可直接輸入數字（W/m²·K）。</li>
+      </ul>
+    </section>
+    <section>
+      <h4>場景② 熱平衡</h4>
+      <ul>
+        <li>溫度沿用場景①；可用「整塊套用」把物質設為均勻初溫。</li>
+        <li>按<b>接觸並開始</b>，A、B 上下貼合，熱從高溫流向低溫；紫色箭頭表示熱流方向與大小。</li>
+        <li>圖表顯示溫度–時間（線為平均、色帶為最高到最低溫）與溫度–高度分布；紫色虛線為依 m·c 加權的理論平衡溫度。</li>
+        <li><b>分開</b>可讓兩者分離；<b>回到接觸前</b>恢復接觸前的溫度。</li>
+      </ul>
+    </section>
+    <section>
+      <h4>其他</h4>
+      <ul>
+        <li>移動游標或點一下粒子，可在下方查看該粒子溫度。粒子振動越劇烈、顏色越紅，代表溫度越高。</li>
+        <li><b>⚙ 進階設定</b>：溫標（K／°C／°F）、外界溫度、模擬速度、接觸狀態（理想／真實／手動）。</li>
+      </ul>
+    </section>
+    <p class="credit">小P老師設計 ・ <a href="https://sites.google.com/lsjh.tp.edu.tw/virtureexps/%E8%99%9B%E6%93%AC%E5%AF%A6%E9%A9%97%E8%88%87%E5%BB%BA%E6%A8%A1/%E7%86%B1%E5%82%B3%E5%B0%8E%E6%A8%A1%E6%93%AC" target="_blank" rel="noopener">虛擬實驗與建模：熱傳導模擬</a></p>
+  </div>
+</dialog>
+
+<dialog id="adv">
+  <form method="dialog">
+    <div class="adv-head"><h3>⚙ 進階設定</h3><button value="close" aria-label="關閉">✕</button></div>
+    <div class="adv-body">
+      <div class="adv-sec">
+        <h4>溫標</h4>
+        <div class="seg" id="unitSeg">
+          <button type="button" data-u="K">K</button>
+          <button type="button" data-u="C">°C</button>
+          <button type="button" data-u="F">°F</button>
+        </div>
+      </div>
+
+      <div class="adv-sec">
+        <div class="adv-row">
+          <label for="ambient">外界溫度</label>
+          <input type="range" id="ambient" min="0" max="1000" step="1">
+          <output id="ambOut"></output>
+        </div>
+        <div class="sub">熱散失的目標溫度；按「回復初始設定」時也是物質的初始溫度</div>
+      </div>
+
+      <div class="adv-sec">
+        <div class="adv-row">
+          <label for="speed">模擬速度</label>
+          <input type="range" id="speed" min="0" max="100" step="1">
+          <output id="speedOut"></output>
+        </div>
+        <div class="sub">每 1 秒真實時間，模擬經過的秒數</div>
+      </div>
+
+      <div class="adv-sec">
+        <h4>接觸狀態 <small>（場景② 熱平衡）</small></h4>
+        <label class="radio"><input type="radio" name="cmode" value="ideal"> <span><b>理想狀態</b>：課本假設，物體內部溫度隨時均勻，只看兩物體之間的熱交換</span></label>
+        <label class="radio"><input type="radio" name="cmode" value="real"> <span><b>真實狀態</b>：完全貼合，但熱要花時間傳進物體內部，靠近接觸面的地方先變溫</span></label>
+        <label class="radio"><input type="radio" name="cmode" value="manual"> <span><b>手動調整</b>：調整接觸面的導熱效率</span></label>
+        <div class="adv-row" id="effRow">
+          <label for="eff">介面導熱效率</label>
+          <input type="range" id="eff" min="0" max="100" step="1">
+          <output id="effOut"></output>
+        </div>
+        <p class="note">效率越低，接觸面越像瓶頸，物體內部來得及變均勻，結果就越接近理想狀態。三種狀態的最終平衡溫度都相同，差別只在達到平衡的過程。</p>
+      </div>
+
+      <label class="check"><input type="checkbox" id="showBonds"> 顯示粒子間的鍵結線</label>
+      <p class="note">模型說明：每顆粒子代表 1 cm³ 的小方塊，質量 = 密度 × 體積；熱散失以每顆粒子前後兩面（2 cm²）與外界接觸計算；樣品四周邊緣視為絕熱。</p>
+    </div>
+    <div class="adv-foot"><button type="button" id="advReset">進階設定恢復預設</button></div>
+  </form>
+</dialog>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
+const clone = o => JSON.parse(JSON.stringify(o));
+
+/* ================= 常數 ================= */
+const COLS = 30, MAX_ROWS = 12, MIN_ROWS = 2;
+const NM = COLS * MAX_ROWS, NT = 2 * NM;      // 每種物質預留的粒子數、總數
+const DX = 0.01;          // 粒子邊長 1 cm（m）
+const DT_MAX = 0.05;      // 最大時間步（s）
+const A_SURF = 2e-4;      // 每顆粒子與外界接觸面積：前後兩面 2 cm²（m²）
+const T_MAX = 1000;       // 色階與滑桿上限（K）
+const MAX_STEPS = 300;    // 每幀最多計算步數
+const W_O = 2 / 3, W_D = 1 / 6;   // 等向性九點差分：正鄰居 2/3、對角 1/6
+const K_MIN = 0.1, K_MAX = 500;
+const FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+const MAT_COLORS = ['#b5651d', '#2a8f8a'], LETTER = ['A', 'B'];
+const IF_COLOR = '#8e44ad';
+const CTRL = { heat: '230,80,30', cool: '40,110,205', hold: '190,135,40', off: '120,120,120' };
+
+const MATERIALS = {
+  custom: { name: '自訂' },
+  silver: { name: '銀',   k: 429,  rho: 10.49, c: 0.235 },
+  copper: { name: '銅',   k: 401,  rho: 8.96,  c: 0.385 },
+  gold:   { name: '金',   k: 317,  rho: 19.3,  c: 0.129 },
+  iron:   { name: '鐵',   k: 80.2, rho: 7.87,  c: 0.449 },
+  glass:  { name: '玻璃', k: 0.8,  rho: 2.5,   c: 0.84 }
+};
+const DEFAULT_MAT = [
+  { key: 'copper', k: 401, rho: 8.96, c: 0.385, rows: 8, P: 1000, Tset: 800, zone: [0, 0.3], h: 0, hPrev: 10 },
+  { key: 'glass',  k: 0.8, rho: 2.5,  c: 0.84,  rows: 8, P: 1000, Tset: 800, zone: [0, 0.3], h: 0, hPrev: 10 }
+];
+const DEFAULT_ADV = { unit: 'K', ambient: 300, speed: 20, bonds: true, contactMode: 'real', contactEff: 0.1 };
+
+/* ================= 狀態 ================= */
+const S = Object.assign({
+  scene: 1, running: false, heating: true, srcSync: false, tSync: false,
+  simTime: 0, contact: false, gapFrac: 1, anim: null, base: null, snapshot: null,
+  chartTab: 'x', peakFlux: 0, eq: null, init: [300, 300], mat: clone(DEFAULT_MAT)
+}, clone(DEFAULT_ADV));
+const Qsup = [0, 0];
+const open = [false, false];
+let dirty = true, lastT = performance.now(), lastUI = 0, simDebt = 0;
+let hovered = null, drag = null;
+
+/* ================= 換算與格式 ================= */
+const UNIT_SYM = { K: 'K', C: '°C', F: '°F' };
+const toDisp = K => S.unit === 'C' ? K - 273.15 : S.unit === 'F' ? (K - 273.15) * 1.8 + 32 : K;
+const fromDisp = v => S.unit === 'C' ? v + 273.15 : S.unit === 'F' ? (v - 32) / 1.8 + 273.15 : v;
+const fmtT = K => `${Math.round(toDisp(K))} ${UNIT_SYM[S.unit]}`;
+const fmtT1 = K => `${toDisp(K).toFixed(1)} ${UNIT_SYM[S.unit]}`;
+const fmtK = k => String(Number(k.toPrecision(3)));
+const kFromSlider = v => Number((K_MIN * Math.pow(K_MAX / K_MIN, v / 1000)).toPrecision(3));
+const sliderFromK = k => Math.round(1000 * Math.log(Math.max(K_MIN, k) / K_MIN) / Math.log(K_MAX / K_MIN));
+const speedFromSlider = s => Math.max(1, Math.round(Math.pow(500, s / 100)));
+const sliderFromSpeed = v => Math.round(100 * Math.log(v) / Math.log(500));
+const effFromSlider = s => 0.001 * Math.pow(1000, s / 100);
+const sliderFromEff = e => Math.round(100 * Math.log(e / 0.001) / Math.log(1000));
+const fmtPct = e => (e * 100).toFixed(e < 0.01 ? 2 : e < 0.1 ? 1 : 0) + '%';
+const fmtMass = g => g >= 1000 ? (g / 1000).toFixed(2) + ' kg' : Math.round(g) + ' g';
+const fmtJ = j => { const a = Math.abs(j); return a < 1000 ? a.toFixed(0) + ' J' : a < 1e6 ? (a / 1000).toFixed(1) + ' kJ' : (a / 1e6).toFixed(2) + ' MJ'; };
+const fmtW = w => w < 1 ? w.toFixed(2) + ' W' : w < 100 ? w.toFixed(1) + ' W' : Math.round(w) + ' W';
+const fmtTime = t => t < 600 ? t.toFixed(1) + ' s' : (t / 60).toFixed(1) + ' 分';
+const matName = m => MATERIALS[S.mat[m].key].name;
+const capOf = m => S.mat[m].rho * S.mat[m].c;                 // 每顆粒子熱容量（J/K）
+const massOf = m => S.mat[m].rows * COLS * S.mat[m].rho;      // 質量（g）
+const totalC = m => S.mat[m].rows * COLS * capOf(m);          // 整塊熱容量（J/K）
+const idx = (m, r, c) => m * NM + r * COLS + c;
+
+/* ================= 色階 ================= */
+const STOPS = [[0, 20, 30, 90], [.2, 40, 80, 170], [.35, 110, 160, 210], [.5, 235, 225, 190],
+               [.65, 245, 180, 80], [.82, 225, 80, 40], [1, 150, 20, 20]];
+const LUT = [];
+for (let i = 0; i < 256; i++) {
+  const t = i / 255; let k = 1;
+  while (k < STOPS.length - 1 && STOPS[k][0] < t) k++;
+  const a = STOPS[k - 1], b = STOPS[k], f = (t - a[0]) / (b[0] - a[0]);
+  LUT.push(`rgb(${[1, 2, 3].map(j => Math.round(a[j] + (b[j] - a[j]) * f))})`);
+}
+const colorOf = T => LUT[Math.max(0, Math.min(255, Math.round(T / T_MAX * 255)))];
+
+/* ================= 粒子資料 ================= */
+let E = new Float64Array(NT), En = new Float64Array(NT);
+const Cp = new Float64Array(NT), zoneMask = new Uint8Array(NT), nZone = [0, 0];
+const gStart = new Int32Array(NT + 1);
+let gNb = new Int32Array(0), gG = new Float64Array(0), stepDt = DT_MAX;
+const phX = new Float32Array(NT), phY = new Float32Array(NT), fqX = new Float32Array(NT), fqY = new Float32Array(NT);
+for (let i = 0; i < NT; i++) {
+  phX[i] = Math.random() * 6.2832; phY[i] = Math.random() * 6.2832;
+  fqX[i] = 0.8 + 0.4 * Math.random(); fqY[i] = 0.8 + 0.4 * Math.random();
+}
+const PX = new Float32Array(NT), PY = new Float32Array(NT);
+
+/* 建立導熱網路：每條鍵結的熱導 G（W/K） */
+function buildSystem() {
+  const nb = [], g = [];
+  const contactOn = S.scene === 2 && S.contact;
+  const f = S.contactMode === 'manual' ? S.contactEff : 1;
+  const kA = S.mat[0].k, kB = S.mat[1].k, kInt = 2 * kA * kB / (kA + kB);   // 串聯（調和平均）
+  let maxRate = 0;
+  for (let m = 0; m < 2; m++) {
+    const mt = S.mat[m], rows = mt.rows, C = capOf(m), kd = mt.k * DX;
+    for (let r = 0; r < MAX_ROWS; r++) for (let c = 0; c < COLS; c++) {
+      const i = idx(m, r, c);
+      gStart[i] = nb.length; Cp[i] = C;
+      if (r >= rows) continue;
+      let gs = 0;
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        if (!dr && !dc) continue;
+        const rr = r + dr, cc = c + dc;
+        if (rr < 0 || rr >= rows || cc < 0 || cc >= COLS) continue;
+        const G = (dr && dc ? W_D : W_O) * kd;
+        nb.push(idx(m, rr, cc)); g.push(G); gs += G;
+      }
+      if (contactOn) {
+        const other = (m === 0 && r === rows - 1) ? [1, 0] : (m === 1 && r === 0) ? [0, S.mat[0].rows - 1] : null;
+        if (other) for (let dc = -1; dc <= 1; dc++) {
+          const cc = c + dc;
+          if (cc < 0 || cc >= COLS) continue;
+          const G = (dc ? W_D : W_O) * kInt * DX * f;
+          nb.push(idx(other[0], other[1], cc)); g.push(G); gs += G;
+        }
+      }
+      const rate = (gs + mt.h * A_SURF) / C;
+      if (rate > maxRate) maxRate = rate;
+    }
+  }
+  gStart[NT] = nb.length;
+  gNb = Int32Array.from(nb); gG = Float64Array.from(g);
+  stepDt = maxRate > 0 ? Math.min(DT_MAX, 0.7 / maxRate) : DT_MAX;   // 顯式法穩定條件
+}
+
+function updateZones() {
+  zoneMask.fill(0);
+  for (let m = 0; m < 2; m++) {
+    const mt = S.mat[m], x0 = mt.zone[0] * L.W, x1 = mt.zone[1] * L.W;
+    let n = 0;
+    for (let c = 0; c < COLS; c++) {
+      const x = colX(c);
+      if (x < x0 || x > x1) continue;
+      for (let r = 0; r < mt.rows; r++) { zoneMask[idx(m, r, c)] = 1; n++; }
+    }
+    nZone[m] = n;
+  }
+}
+
+/* 一步：先算完全部，再一次寫回（能量守恆） */
+function step(dt) {
+  const e = E, n = En, Ta = S.ambient, heat = S.scene === 1 && S.heating;
+  for (let m = 0; m < 2; m++) {
+    const mt = S.mat[m], lossG = mt.h * A_SURF;
+    const pz = heat && nZone[m] > 0 ? mt.P / nZone[m] : 0;   // 功率平均分給溫控區粒子
+    const start = m * NM, end = start + mt.rows * COLS;
+    for (let i = start; i < end; i++) {
+      const ei = e[i];
+      let q = -lossG * (ei - Ta);
+      for (let j = gStart[i], je = gStart[i + 1]; j < je; j++) q += gG[j] * (e[gNb[j]] - ei);
+      let v = ei + dt * q / Cp[i];
+      if (pz && zoneMask[i] && v !== mt.Tset) {             // 溫控器：以功率為上限，把溫度推向目標（可加熱也可冷卻）
+        const dv = dt * pz / Cp[i];
+        const v2 = v < mt.Tset ? Math.min(mt.Tset, v + dv) : Math.max(mt.Tset, v - dv);
+        Qsup[m] += (v2 - v) * Cp[i];
+        v = v2;
+      }
+      n[i] = v;
+    }
+  }
+  E = n; En = e;
+  if (S.scene === 2 && S.contact && S.contactMode === 'ideal') homogenize();
+  S.simTime += dt;
+}
+
+// 溫控區目前在加熱、冷卻還是維持（以溫控區平均溫度判斷）
+function ctrlMode(m) {
+  const mt = S.mat[m];
+  if (!(S.scene === 1 && S.heating) || mt.P <= 0 || !nZone[m]) return 'off';
+  let s = 0;
+  const start = m * NM, end = start + mt.rows * COLS;
+  for (let i = start; i < end; i++) if (zoneMask[i]) s += E[i];
+  const d = s / nZone[m] - mt.Tset;
+  return d < -0.5 ? 'heat' : d > 0.5 ? 'cool' : 'hold';
+}
+
+function homogenize() {
+  for (let m = 0; m < 2; m++) {
+    const start = m * NM, end = start + S.mat[m].rows * COLS;
+    let s = 0;
+    for (let i = start; i < end; i++) s += E[i];
+    E.fill(s / (end - start), start, end);
+  }
+}
+
+function stats(m) {
+  const start = m * NM, end = start + S.mat[m].rows * COLS;
+  let s = 0, mn = Infinity, mx = -Infinity;
+  for (let i = start; i < end; i++) { const v = E[i]; s += v; if (v < mn) mn = v; if (v > mx) mx = v; }
+  return { avg: s / (end - start), min: mn, max: mx };
+}
+
+function fillMaterial(m, T) { E.fill(T, m * NM, m * NM + S.mat[m].rows * COLS); }
+
+function resizeRows(m, rowsNew) {
+  const mt = S.mat[m], old = mt.rows;
+  if (rowsNew === old) return;
+  const tmp = new Float64Array(rowsNew * COLS);
+  for (let r = 0; r < rowsNew; r++) {
+    // A 從上方增減（接觸面在底部），B 從下方增減（接觸面在頂部）；新增的列沿用相鄰列溫度
+    let ro = m === 0 ? r - (rowsNew - old) : r;
+    ro = Math.max(0, Math.min(old - 1, ro));
+    for (let c = 0; c < COLS; c++) tmp[r * COLS + c] = E[idx(m, ro, c)];
+  }
+  E.set(tmp, m * NM);
+  mt.rows = rowsNew;
+}
+
+function interfaceFlux() {
+  if (!(S.scene === 2 && S.contact)) return 0;
+  const rA = S.mat[0].rows - 1;
+  let q = 0;
+  for (let c = 0; c < COLS; c++) {
+    const i = idx(0, rA, c);
+    for (let j = gStart[i]; j < gStart[i + 1]; j++) if (gNb[j] >= NM) q += gG[j] * (E[i] - E[gNb[j]]);
+  }
+  return q;   // 正值：A → B
+}
+
+function captureBase() {
+  S.base = { CA: totalC(0), CB: totalC(1), TA0: stats(0).avg, TB0: stats(1).avg };
+  S.peakFlux = 0;
+}
+function theoryTeq() {
+  const b = S.base;
+  return b ? (b.CA * b.TA0 + b.CB * b.TB0) / (b.CA + b.CB) : null;
+}
+function computeEq() {
+  if (!(S.scene === 2 && S.contact)) return null;
+  const a = stats(0), b = stats(1);
+  const spread = Math.max(a.max, b.max) - Math.min(a.min, b.min);
+  return { a, b, reached: Math.abs(a.avg - b.avg) < 0.5 && spread < 1.5 };
+}
+
+/* ================= 溫度歷史（T–t 圖） ================= */
+let hist = [], histInt = 0.25, nextSample = 0;
+function pushSample() {
+  const a = stats(0), b = stats(1);
+  hist.push({ t: S.simTime, av: [a.avg, b.avg], mn: [a.min, b.min], mx: [a.max, b.max] });
+}
+function resetHistory() { hist = []; histInt = 0.25; nextSample = S.simTime + histInt; pushSample(); }
+function maybeSample() {
+  if (S.simTime < nextSample) return;
+  pushSample();
+  nextSample += histInt;
+  if (hist.length > 400) {
+    hist = hist.filter((_, i) => i % 2 === 0 || i === hist.length - 1);
+    histInt *= 2;
+    nextSample = hist[hist.length - 1].t + histInt;
+  }
+}
+
+/* ================= 版面 ================= */
+const simC = $('#sim'), sctx = simC.getContext('2d');
+const ch1 = $('#chart1'), c1 = ch1.getContext('2d');
+const ch2 = $('#chart2'), c2 = ch2.getContext('2d');
+let DPR = 1, lastW = 0;
+const L = { W: 0, H: 0, mid: 0, gapOpen: 0, mx: 0, sx: 0, sy: 0, r: 0, amp: 0, labelH: 18 };
+const colX = c => L.mx + c * L.sx;
+const curGap = () => L.gapOpen * S.gapFrac;
+function rowY(m, r) {
+  const g = curGap(), rows = S.mat[m].rows;
+  return m === 0 ? L.mid - g / 2 - (rows - r - 0.5) * L.sy : L.mid + g / 2 + (r + 0.5) * L.sy;
+}
+function blockY(m) {
+  const g = curGap(), rows = S.mat[m].rows;
+  const top = m === 0 ? L.mid - g / 2 - rows * L.sy : L.mid + g / 2;
+  return [top, top + rows * L.sy];
+}
+function computeLayout(W, H) {
+  L.W = W; L.H = H; L.mid = H / 2;
+  L.mx = Math.max(10, W * 0.035);
+  L.sx = (W - 2 * L.mx) / (COLS - 1);
+  L.gapOpen = Math.max(14, H * 0.05);
+  L.sy = Math.min(L.sx, (H / 2 - L.gapOpen / 2 - L.labelH - 2) / MAX_ROWS);
+  const s = Math.min(L.sx, L.sy);
+  L.r = Math.max(1.8, Math.min(8, s * 0.22));
+  L.amp = s * 0.22;
+}
+function sizeCanvas(cv, ctx) {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = Math.max(1, Math.round(w * DPR)); cv.height = Math.max(1, Math.round(h * DPR));
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+function resize(force) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = simC.parentElement.clientWidth;
+  if (!W || (!force && W === lastW && dpr === DPR)) return;
+  lastW = W; DPR = dpr;
+  const H = Math.round(Math.max(280, Math.min(560, W * 0.55)));
+  simC.style.height = H + 'px';
+  simC.width = Math.round(W * DPR); simC.height = Math.round(H * DPR);
+  sctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  computeLayout(W, H);
+  updateZones();
+  const panel = ch1.parentElement;
+  panel.style.height = window.matchMedia('(max-width:760px)').matches ? '' : (H + 2) + 'px';
+  sizeCanvas(ch1, c1);
+  if (S.scene === 2) sizeCanvas(ch2, c2);
+  dirty = true;
+}
+
+/* ================= 繪圖：模擬畫面 ================= */
+function rr(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+function pill(c, text, x, cy, fg, bg, align) {
+  c.font = `12px ${FONT}`;
+  const w = c.measureText(text).width + 12;
+  let left = align === 'left' ? x : x - w / 2;
+  left = Math.max(2, Math.min(L.W - w - 2, left));
+  c.fillStyle = bg; rr(c, left, cy - 8, w, 16, 8); c.fill();
+  c.fillStyle = fg; c.textAlign = 'left'; c.textBaseline = 'middle';
+  c.fillText(text, left + 6, cy + 0.5);
+  return w;
+}
+
+function drawSim() {
+  const c = sctx, W = L.W;
+  c.clearRect(0, 0, W, L.H);
+  const bx0 = L.mx - L.sx / 2, bx1 = W - L.mx + L.sx / 2;
+
+  for (let m = 0; m < 2; m++) {
+    const mt = S.mat[m], rows = mt.rows;
+    const [top, bot] = blockY(m);
+    c.fillStyle = m ? 'rgba(42,143,138,0.07)' : 'rgba(181,101,29,0.07)';
+    c.fillRect(bx0, top, bx1 - bx0, bot - top);
+    c.strokeStyle = m ? 'rgba(42,143,138,0.4)' : 'rgba(181,101,29,0.4)';
+    c.lineWidth = 1; c.strokeRect(bx0 + 0.5, top + 0.5, bx1 - bx0 - 1, bot - top - 1);
+
+    // 溫控區（場景①）
+    let zx0 = 0, zx1 = 0, mode = 'off';
+    if (S.scene === 1) {
+      zx0 = Math.max(bx0, mt.zone[0] * W); zx1 = Math.min(bx1, mt.zone[1] * W);
+      mode = ctrlMode(m);
+      const rgb = CTRL[mode];
+      c.save();
+      if (mode !== 'off') { c.fillStyle = `rgba(${rgb},0.13)`; c.strokeStyle = `rgba(${rgb},0.9)`; }
+      else { c.fillStyle = 'rgba(120,120,120,0.06)'; c.strokeStyle = 'rgba(120,120,120,0.6)'; c.setLineDash([4, 3]); }
+      c.fillRect(zx0, top, zx1 - zx0, bot - top);
+      c.lineWidth = 1.5; c.beginPath();
+      c.moveTo(zx0 + 0.75, top); c.lineTo(zx0 + 0.75, bot);
+      c.moveTo(zx1 - 0.75, top); c.lineTo(zx1 - 0.75, bot);
+      c.stroke(); c.restore();
+      c.fillStyle = `rgba(${CTRL[mode]},${mode === 'off' ? 0.7 : 0.9})`;
+      const hy = (top + bot) / 2 - 9;
+      rr(c, zx0 - 1, hy, 4, 18, 2); c.fill();
+      rr(c, zx1 - 3, hy, 4, 18, 2); c.fill();
+    }
+
+    // 粒子位置（振幅 ∝ √T）
+    const start = m * NM;
+    for (let r = 0; r < rows; r++) {
+      const y = rowY(m, r);
+      for (let col = 0; col < COLS; col++) {
+        const i = start + r * COLS + col;
+        const a = L.amp * Math.sqrt(Math.min(1.3, Math.max(0, E[i]) / T_MAX));
+        PX[i] = colX(col) + a * Math.sin(phX[i]);
+        PY[i] = y + a * Math.sin(phY[i]);
+      }
+    }
+    if (S.bonds) {
+      c.beginPath();
+      for (let r = 0; r < rows; r++) for (let col = 0; col < COLS; col++) {
+        const i = start + r * COLS + col;
+        if (col < COLS - 1) { c.moveTo(PX[i], PY[i]); c.lineTo(PX[i + 1], PY[i + 1]); }
+        if (r < rows - 1) { c.moveTo(PX[i], PY[i]); c.lineTo(PX[i + COLS], PY[i + COLS]); }
+      }
+      c.strokeStyle = 'rgba(90,90,90,0.18)'; c.lineWidth = 1; c.stroke();
+    }
+    c.lineWidth = 0.6; c.strokeStyle = 'rgba(0,0,0,0.3)';
+    for (let i = start, end = start + rows * COLS; i < end; i++) {
+      c.beginPath(); c.arc(PX[i], PY[i], L.r, 0, 6.2832);
+      c.fillStyle = colorOf(E[i]); c.fill(); c.stroke();
+    }
+    if (hovered && hovered.m === m && hovered.r < rows) {
+      c.beginPath(); c.arc(PX[hovered.i], PY[hovered.i], L.r + 2.5, 0, 6.2832);
+      c.strokeStyle = '#111'; c.lineWidth = 1.6; c.stroke();
+    }
+
+    // 標籤：A 在上方、B 在下方
+    const ly = m === 0 ? top - L.labelH / 2 : bot + L.labelH / 2;
+    c.font = `bold 12px ${FONT}`; c.textAlign = 'right'; c.textBaseline = 'middle';
+    c.fillStyle = MAT_COLORS[m];
+    c.fillText(`物質 ${LETTER[m]}・${matName(m)}・${fmtMass(massOf(m))}`, W - 8, ly);
+    if (S.scene === 1) {
+      const txt = { heat: `加熱中 ${mt.P} W → ${fmtT(mt.Tset)}`, cool: `冷卻中 ${mt.P} W → ${fmtT(mt.Tset)}`,
+                    hold: `維持 ${fmtT(mt.Tset)}`, off: '溫控已停止' }[mode];
+      pill(c, txt, (zx0 + zx1) / 2, ly, mode === 'off' ? '#555' : '#fff',
+           mode === 'off' ? 'rgba(0,0,0,0.08)' : `rgba(${CTRL[mode]},0.92)`);
+    } else {
+      pill(c, `平均 ${fmtT(stats(m).avg)}`, bx0, ly, '#fff', MAT_COLORS[m], 'left');
+    }
+  }
+
+  // 接觸面（場景②）
+  if (S.scene === 2 && S.contact) {
+    const rA = S.mat[0].rows - 1;
+    c.beginPath();
+    for (let col = 0; col < COLS; col++) {
+      const i = idx(0, rA, col), j = idx(1, 0, col);
+      c.moveTo(PX[i], PY[i]); c.lineTo(PX[j], PY[j]);
+    }
+    c.strokeStyle = 'rgba(142,68,173,0.55)'; c.lineWidth = 1.6; c.stroke();
+
+    const q = interfaceFlux();
+    S.peakFlux = Math.max(S.peakFlux, Math.abs(q));
+    const rel = S.peakFlux > 0 ? Math.abs(q) / S.peakFlux : 0;
+    if (S.eq && S.eq.reached) {
+      pill(c, `已達熱平衡 ${fmtT(S.eq.a.avg)}`, W / 2, L.mid, '#fff', 'rgba(142,68,173,0.92)');
+    } else if (rel > 0.01) {
+      const dir = q > 0 ? 1 : -1, ax = W / 2;
+      const len = Math.max(30, 3.4 * L.sy), wd = 5 + 12 * Math.sqrt(rel), head = Math.min(14, len * 0.4);
+      const y0 = L.mid - dir * len / 2, y1 = L.mid + dir * len / 2;
+      c.save();
+      c.globalAlpha = 0.3 + 0.5 * Math.sqrt(rel);
+      c.fillStyle = IF_COLOR;
+      c.beginPath();
+      c.moveTo(ax - wd / 2, y0); c.lineTo(ax + wd / 2, y0);
+      c.lineTo(ax + wd / 2, y1 - dir * head); c.lineTo(ax + wd, y1 - dir * head);
+      c.lineTo(ax, y1); c.lineTo(ax - wd, y1 - dir * head); c.lineTo(ax - wd / 2, y1 - dir * head);
+      c.closePath(); c.fill();
+      c.restore();
+      pill(c, `熱流 ${q > 0 ? 'A→B' : 'B→A'} ${fmtW(Math.abs(q))}`, ax + wd + 8, L.mid, '#fff', 'rgba(142,68,173,0.92)', 'left');
+    }
+  }
+}
+
+/* ================= 繪圖：圖表 ================= */
+function niceTicks(lo, hi, n) {
+  const raw = (hi - lo) / n;
+  if (!(raw > 0)) return [lo];
+  const mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+  const st = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(Math.round(v * 1e6) / 1e6);
+  return out;
+}
+function autoRange(lo, hi, minSpan) {
+  if (hi - lo < minSpan) { const m = (hi + lo) / 2; lo = m - minSpan / 2; hi = m + minSpan / 2; }
+  const pad = (hi - lo) * 0.08;
+  return [lo - pad, hi + pad];
+}
+function yTicks(c, lo, hi, x0, x1, yOf, off = 4) {
+  c.font = `10px ${FONT}`; c.textAlign = 'right'; c.textBaseline = 'middle'; c.lineWidth = 1;
+  for (const v of niceTicks(toDisp(lo), toDisp(hi), 4)) {
+    const K = fromDisp(v);
+    if (K < lo - 1e-6 || K > hi + 1e-6) continue;
+    const y = Math.round(yOf(K)) + 0.5;
+    c.strokeStyle = '#ece4d2'; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke();
+    c.fillStyle = '#7a7366'; c.fillText(String(v), x0 - off, y);
+  }
+}
+const cw = cv => cv.width / DPR, chh = cv => cv.height / DPR;
+
+// 場景① 位置分布
+function drawTx(c, cv) {
+  const W = cw(cv), H = chh(cv);
+  c.clearRect(0, 0, W, H);
+  if (W < 50 || H < 50) return;
+  const x0 = 44, x1 = W - 6, y0 = 6, y1 = H - 16;
+  const yOf = K => y1 - (K / T_MAX) * (y1 - y0);
+  for (let y = Math.floor(y0); y < y1; y++) {
+    c.fillStyle = colorOf((y1 - y) / (y1 - y0) * T_MAX);
+    c.fillRect(x0 - 7, y, 4, 1.5);
+  }
+  yTicks(c, 0, T_MAX, x0, x1, yOf, 10);
+  c.strokeStyle = '#cfc4ab'; c.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
+  const ya = yOf(S.ambient);
+  c.save(); c.setLineDash([3, 3]); c.strokeStyle = '#999';
+  c.beginPath(); c.moveTo(x0, ya); c.lineTo(x1, ya); c.stroke(); c.restore();
+  c.fillStyle = '#888'; c.font = `10px ${FONT}`; c.textAlign = 'right'; c.textBaseline = 'bottom';
+  c.fillText('外界', x1 - 2, ya - 1);
+  for (let m = 0; m < 2; m++) {
+    const rows = S.mat[m].rows;
+    c.beginPath();
+    for (let col = 0; col < COLS; col++) {
+      let s = 0;
+      for (let r = 0; r < rows; r++) s += E[idx(m, r, col)];
+      const x = x0 + col / (COLS - 1) * (x1 - x0), y = yOf(s / rows);
+      col ? c.lineTo(x, y) : c.moveTo(x, y);
+    }
+    c.strokeStyle = MAT_COLORS[m]; c.lineWidth = 2; c.stroke();
+  }
+  c.fillStyle = '#7a7366'; c.textBaseline = 'top';
+  c.textAlign = 'left'; c.fillText('左', x0, y1 + 3);
+  c.textAlign = 'center'; c.fillText('位置', (x0 + x1) / 2, y1 + 3);
+  c.textAlign = 'right'; c.fillText('右', x1, y1 + 3);
+}
+
+// 溫度–時間（平均線＋最高最低色帶）
+function drawTt(c, cv) {
+  const W = cw(cv), H = chh(cv);
+  c.clearRect(0, 0, W, H);
+  if (W < 50 || H < 50 || !hist.length) return;
+  const x0 = 40, x1 = W - 8, y0 = 8, y1 = H - 16;
+  let lo = Infinity, hi = -Infinity;
+  for (const p of hist) for (let m = 0; m < 2; m++) { lo = Math.min(lo, p.mn[m]); hi = Math.max(hi, p.mx[m]); }
+  const teq = S.scene === 2 ? theoryTeq() : null;
+  if (teq != null) { lo = Math.min(lo, teq); hi = Math.max(hi, teq); }
+  [lo, hi] = autoRange(lo, hi, 20);
+  const tmax = Math.max(hist[hist.length - 1].t, 1);
+  const xOf = t => x0 + t / tmax * (x1 - x0), yOf = K => y1 - (K - lo) / (hi - lo) * (y1 - y0);
+  yTicks(c, lo, hi, x0, x1, yOf);
+  c.fillStyle = '#7a7366'; c.textBaseline = 'top'; c.font = `10px ${FONT}`;
+  const xt = niceTicks(0, tmax, 4);
+  xt.forEach((t, k) => {
+    c.textAlign = k === 0 ? 'left' : 'center';
+    const x = xOf(t);
+    if (x > x1 - 14) return;
+    c.fillText(String(t), x, y1 + 3);
+  });
+  c.textAlign = 'right'; c.fillText('秒', x1, y1 + 3);
+  c.strokeStyle = '#cfc4ab'; c.lineWidth = 1; c.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
+
+  c.save();
+  c.beginPath(); c.rect(x0, y0, x1 - x0, y1 - y0); c.clip();
+  for (let m = 0; m < 2; m++) {
+    c.beginPath();
+    hist.forEach((p, k) => { const x = xOf(p.t), y = yOf(p.mx[m]); k ? c.lineTo(x, y) : c.moveTo(x, y); });
+    for (let k = hist.length - 1; k >= 0; k--) c.lineTo(xOf(hist[k].t), yOf(hist[k].mn[m]));
+    c.closePath();
+    c.fillStyle = m ? 'rgba(42,143,138,0.18)' : 'rgba(181,101,29,0.18)'; c.fill();
+  }
+  for (let m = 0; m < 2; m++) {
+    c.beginPath();
+    hist.forEach((p, k) => { const x = xOf(p.t), y = yOf(p.av[m]); k ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.strokeStyle = MAT_COLORS[m]; c.lineWidth = 2; c.stroke();
+  }
+  if (teq != null) {
+    const y = yOf(teq);
+    c.setLineDash([5, 3]); c.strokeStyle = IF_COLOR; c.lineWidth = 1.2;
+    c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.setLineDash([]);
+    c.fillStyle = IF_COLOR; c.textAlign = 'left'; c.font = `10px ${FONT}`;
+    c.textBaseline = y - y0 > 14 ? 'bottom' : 'top';
+    c.fillText('理論平衡', x0 + 3, y + (y - y0 > 14 ? -2 : 2));
+  }
+  c.restore();
+  if (hist.length < 2) {
+    c.fillStyle = '#9a9283'; c.font = `12px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(S.scene === 2 ? '按「接觸並開始」後開始記錄' : '按「開始模擬」後開始記錄', (x0 + x1) / 2, (y0 + y1) / 2);
+  }
+}
+
+// 溫度–高度（場景②）
+function drawTy(c, cv) {
+  const W = cw(cv), H = chh(cv);
+  c.clearRect(0, 0, W, H);
+  if (W < 50 || H < 40) return;
+  const x0 = 40, x1 = W - 8, y0 = 4, y1 = H - 16;
+  const nA = S.mat[0].rows, nB = S.mat[1].rows, gapRows = 0.6;
+  const rowH = (y1 - y0) / (nA + nB + gapRows);
+  const yA = r => y0 + (r + 0.5) * rowH, yB = r => y0 + (nA + gapRows + r + 0.5) * rowH;
+  const yIf = y0 + (nA + gapRows / 2) * rowH;
+  const rowAvg = [[], []];
+  let lo = Infinity, hi = -Infinity;
+  for (let m = 0; m < 2; m++) for (let r = 0; r < S.mat[m].rows; r++) {
+    let s = 0;
+    for (let col = 0; col < COLS; col++) s += E[idx(m, r, col)];
+    const v = s / COLS; rowAvg[m].push(v); lo = Math.min(lo, v); hi = Math.max(hi, v);
+  }
+  [lo, hi] = autoRange(lo, hi, 20);
+  const xOf = K => x0 + (K - lo) / (hi - lo) * (x1 - x0);
+  c.font = `10px ${FONT}`; c.textBaseline = 'top'; c.textAlign = 'center'; c.lineWidth = 1;
+  for (const v of niceTicks(toDisp(lo), toDisp(hi), 4)) {
+    const K = fromDisp(v);
+    if (K < lo || K > hi) continue;
+    const x = Math.round(xOf(K)) + 0.5;
+    c.strokeStyle = '#ece4d2'; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke();
+    c.fillStyle = '#7a7366'; c.fillText(String(v), x, y1 + 3);
+  }
+  c.strokeStyle = '#cfc4ab'; c.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
+  c.save(); c.setLineDash([4, 3]); c.strokeStyle = S.contact ? IF_COLOR : '#aaa';
+  c.beginPath(); c.moveTo(x0, yIf); c.lineTo(x1, yIf); c.stroke(); c.restore();
+  c.fillStyle = S.contact ? IF_COLOR : '#999'; c.textAlign = 'right'; c.textBaseline = 'bottom';
+  c.fillText(S.contact ? '接觸面' : '間隙', x1 - 3, yIf - 1);
+  for (let m = 0; m < 2; m++) {
+    const yf = m ? yB : yA;
+    c.beginPath();
+    rowAvg[m].forEach((v, r) => { const x = xOf(v), y = yf(r); r ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.strokeStyle = MAT_COLORS[m]; c.lineWidth = 2; c.stroke();
+    c.fillStyle = MAT_COLORS[m];
+    rowAvg[m].forEach((v, r) => { c.beginPath(); c.arc(xOf(v), yf(r), 2, 0, 6.2832); c.fill(); });
+    c.font = `bold 11px ${FONT}`; c.textAlign = 'right'; c.textBaseline = 'middle';
+    c.fillText(LETTER[m], x0 - 6, m ? (yB(0) + yB(nB - 1)) / 2 : (yA(0) + yA(nA - 1)) / 2);
+  }
+  c.fillStyle = '#7a7366'; c.font = `10px ${FONT}`; c.textAlign = 'right'; c.textBaseline = 'top';
+  c.fillText('上', x0 - 6, y0); c.textBaseline = 'bottom'; c.fillText('下', x0 - 6, y1);
+}
+
+function drawCharts() {
+  if (S.scene === 1) { S.chartTab === 'x' ? drawTx(c1, ch1) : drawTt(c1, ch1); }
+  else { drawTt(c1, ch1); drawTy(c2, ch2); }
+}
+
+/* ================= 文字狀態 ================= */
+function updateUI() {
+  const eq = S.eq;
+  for (let m = 0; m < 2; m++) {
+    const st = stats(m);
+    let txt = `${LETTER[m]} ${matName(m)}　平均 ${fmtT(st.avg)}`;
+    if (S.scene === 1) txt += `　${Qsup[m] < 0 ? '淨移除' : '淨供熱'} ${fmtJ(Qsup[m])}`;
+    else if (S.contact && S.base) {
+      const dQ = totalC(m) * (st.avg - (m ? S.base.TB0 : S.base.TA0));
+      txt += `　${dQ < 0 ? '放熱' : '吸熱'} ${fmtJ(dQ)}`;
+    }
+    $(m ? '#legB' : '#legA').textContent = txt;
+  }
+  let x = '';
+  if (S.scene === 2) {
+    const teq = theoryTeq();
+    if (S.contact && teq != null) {
+      x = `理論平衡 ${fmtT1(teq)}（依 m·c 加權）`;
+      if (eq && eq.reached) x += `｜模擬 ${fmtT1((eq.a.avg + eq.b.avg) / 2)} ✔`;
+      if (S.mat[0].h > 0 || S.mat[1].h > 0) x += '｜有熱散失，理論值僅供參考';
+    } else {
+      x = '尚未接觸';
+    }
+  }
+  $('#legX').textContent = x;
+
+  if (hovered && hovered.r < S.mat[hovered.m].rows) {
+    const { m, i, c, r } = hovered;
+    const inZone = S.scene === 1 && S.heating && zoneMask[i] ? '（溫控區）' : '';
+    $('#hoverInfo').textContent = `物質 ${LETTER[m]}（${matName(m)}）第 ${c + 1} 欄、第 ${r + 1} 層：${fmtT1(E[i])}${inZone}`;
+  } else {
+    $('#hoverInfo').textContent = '移動游標或點一下粒子，可查看該粒子溫度';
+  }
+  let st = `模擬時間 ${fmtTime(S.simTime)} ・ 速度 ×${S.speed} ・ 外界 ${fmtT(S.ambient)}`;
+  if (S.scene === 2) st += ` ・ ${{ ideal: '理想狀態', real: '真實狀態', manual: '介面效率 ' + fmtPct(S.contactEff) }[S.contactMode]}`;
+  $('#statusInfo').textContent = st;
+}
+
+/* ================= 主迴圈 ================= */
+function frame(now) {
+  const rdt = Math.min(0.1, (now - lastT) / 1000);
+  lastT = now;
+  if (S.anim) {
+    const a = S.anim; a.t += rdt;
+    const p = Math.min(1, a.t / a.dur), e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    S.gapFrac = a.from + (a.to - a.from) * e;
+    if (p >= 1) { S.anim = null; a.done && a.done(); }
+    dirty = true;
+  }
+  if (S.running && !S.anim) {
+    const need = rdt * S.speed + simDebt;
+    let n = Math.floor(need / stepDt);
+    const capped = n > MAX_STEPS;
+    n = Math.min(n, MAX_STEPS);
+    simDebt = capped ? 0 : need - n * stepDt;
+    for (let k = 0; k < n; k++) { step(stepDt); maybeSample(); }
+    const f = rdt * 60;
+    for (let i = 0; i < NT; i++) {
+      const w = (0.03 + 0.25 * Math.sqrt(Math.min(1.3, Math.max(0, E[i]) / T_MAX))) * f;
+      phX[i] += w * fqX[i]; phY[i] += w * fqY[i];
+      if (phX[i] > 6283.2) phX[i] -= 6283.2;
+      if (phY[i] > 6283.2) phY[i] -= 6283.2;
+    }
+    dirty = true;
+  }
+  if (dirty) {
+    S.eq = computeEq();
+    drawSim(); drawCharts(); dirty = false;
+  }
+  if (now - lastUI > 200) { updateUI(); lastUI = now; }
+  requestAnimationFrame(frame);
+}
+
+/* ================= 物質卡 ================= */
+const cards = [0, 1].map(m => {
+  const node = $('#cardTpl').content.firstElementChild.cloneNode(true);
+  node.style.setProperty('--c', `var(--${LETTER[m]})`);
+  $('#materials').appendChild(node);
+  const q = {};
+  node.querySelectorAll('[data-k]').forEach(el => q[el.dataset.k] = el);
+  q.card = node;
+  q.title.textContent = `物質 ${LETTER[m]}`;
+  for (const [key, v] of Object.entries(MATERIALS)) {
+    const o = document.createElement('option');
+    o.value = key; o.textContent = v.k ? `${v.name}（${v.k} W/m·K）` : v.name;
+    q.mat.appendChild(o);
+  }
+  return q;
+});
+
+function renderMat(m, skip) {
+  const s = S.mat[m], q = cards[m];
+  if (skip !== 'P') q.P.value = s.P;
+  q.POut.textContent = `${s.P} W`;
+  if (skip !== 'Tset') q.Tset.value = s.Tset;
+  q.TsetOut.textContent = fmtT(s.Tset);
+  q.P.disabled = q.Tset.disabled = !S.heating;
+  if (skip !== 'init') q.init.value = S.init[m];
+  q.initOut.textContent = fmtT(S.init[m]);
+  q.init.disabled = q.apply.disabled = S.contact || !!S.anim;
+  q.mat.value = s.key;
+  if (skip !== 'cond') q.cond.value = sliderFromK(s.k);
+  q.condOut.textContent = `${fmtK(s.k)} W/(m·K)`;
+  if (skip !== 'rho') q.rho.value = s.rho;
+  if (skip !== 'cs') q.cs.value = s.c;
+  q.rows.value = s.rows;
+  q.rowsOut.textContent = `${s.rows} 層 · ${fmtMass(massOf(m))}`;
+  const ad = s.h === 0;
+  q.adia.setAttribute('aria-pressed', ad);
+  q.h.disabled = q.hNum.disabled = ad;
+  if (skip !== 'h') q.h.value = Math.min(100, s.h);
+  if (skip !== 'hNum') q.hNum.value = s.h;
+  q.matName.innerHTML = `<b>${matName(m)}</b> · ${fmtMass(massOf(m))}${ad ? ' · 絕熱' : ` · h=${s.h}`}`;
+  q.card.classList.toggle('open', open[m]);
+  q.body.hidden = !open[m];
+  q.toggle.setAttribute('aria-expanded', open[m]);
+}
+
+function onParams(capChanged) {
+  buildSystem(); updateZones();
+  if (capChanged && S.contact) captureBase();
+  dirty = true;
+}
+
+cards.forEach((q, m) => {
+  const s = () => S.mat[m];
+  q.toggle.addEventListener('click', () => { open[m] = !open[m]; renderMat(m); });
+  q.P.addEventListener('input', e => {
+    s().P = +e.target.value;
+    if (S.srcSync) { S.mat[1 - m].P = s().P; renderMat(1 - m); }
+    renderMat(m, 'P');
+  });
+  q.Tset.addEventListener('input', e => {
+    s().Tset = +e.target.value;
+    if (S.tSync) { S.mat[1 - m].Tset = s().Tset; renderMat(1 - m); }
+    renderMat(m, 'Tset');
+  });
+  q.init.addEventListener('input', e => { S.init[m] = +e.target.value; renderMat(m, 'init'); });
+  q.apply.addEventListener('click', () => {
+    fillMaterial(m, S.init[m]);
+    takeSnapshot(); S.simTime = 0; resetHistory(); dirty = true;
+  });
+  q.mat.addEventListener('change', e => {
+    const key = e.target.value, d = MATERIALS[key];
+    s().key = key;
+    if (d.k) { s().k = d.k; s().rho = d.rho; s().c = d.c; }
+    onParams(true); renderMat(m);
+  });
+  q.cond.addEventListener('input', e => {
+    s().k = kFromSlider(+e.target.value); s().key = 'custom';
+    onParams(false); renderMat(m, 'cond');
+  });
+  q.rho.addEventListener('input', e => {
+    const v = parseFloat(e.target.value);
+    if (!(v > 0)) return;
+    s().rho = Math.min(30, v); s().key = 'custom';
+    onParams(true); renderMat(m, 'rho');
+  });
+  q.cs.addEventListener('input', e => {
+    const v = parseFloat(e.target.value);
+    if (!(v > 0)) return;
+    s().c = Math.min(10, v); s().key = 'custom';
+    onParams(true); renderMat(m, 'cs');
+  });
+  q.rows.addEventListener('input', e => {
+    resizeRows(m, +e.target.value);
+    if (S.scene === 2 && !S.contact) takeSnapshot();
+    onParams(true); renderMat(m);
+  });
+  q.adia.addEventListener('click', () => {
+    if (s().h === 0) s().h = s().hPrev || 10;
+    else { s().hPrev = s().h; s().h = 0; }
+    onParams(false); renderMat(m);
+  });
+  q.h.addEventListener('input', e => {
+    s().h = +e.target.value;
+    if (s().h > 0) s().hPrev = s().h;
+    onParams(false); renderMat(m, 'h');
+  });
+  q.hNum.addEventListener('input', e => {
+    const v = parseFloat(e.target.value);
+    if (!(v >= 0)) return;
+    s().h = Math.min(1000, v);
+    if (s().h > 0) s().hPrev = s().h;
+    onParams(false); renderMat(m, 'hNum');
+  });
+});
+
+/* ================= 按鈕與場景 ================= */
+function renderButtons() {
+  const rb = $('#runBtn');
+  if (S.scene === 1) rb.textContent = S.running ? '⏸ 暫停模擬' : '▶ 開始模擬';
+  else rb.textContent = !S.contact ? '▶ 接觸並開始' : S.running ? '⏸ 暫停' : '▶ 繼續';
+  rb.disabled = !!S.anim;
+  $('#resetBtn').textContent = S.scene === 1 ? '↺ 回復初始設定' : '↺ 回到接觸前';
+  const set = (id, on, txt) => { const b = $(id); b.textContent = txt; b.setAttribute('aria-pressed', on); };
+  set('#srcSyncBtn', S.srcSync, `熱源同步：${S.srcSync ? '開' : '關'}`);
+  set('#tSyncBtn', S.tSync, `溫控同步：${S.tSync ? '開' : '關'}`);
+  set('#heatBtn', !S.heating, S.heating ? '停止溫控' : '開始溫控');
+  $('#sepBtn').disabled = !S.contact || !!S.anim;
+  $$('#sceneSeg button').forEach(b => b.classList.toggle('on', +b.dataset.s === S.scene));
+  $$('#tabSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === S.chartTab));
+  $('#chartTitle1').textContent = S.scene === 2 ? `溫度–時間（${UNIT_SYM[S.unit]}）`
+    : S.chartTab === 'x' ? `水平溫度分布（${UNIT_SYM[S.unit]}）` : `平均溫度–時間（${UNIT_SYM[S.unit]}）`;
+  $('#chartTitle2').textContent = `溫度–高度分布（${UNIT_SYM[S.unit]}）`;
+}
+function renderAll() { renderMat(0); renderMat(1); renderButtons(); renderAdv(); dirty = true; lastUI = 0; }
+
+function takeSnapshot() { S.snapshot = { E: E.slice(), rows: [S.mat[0].rows, S.mat[1].rows] }; }
+function restoreSnapshot() {
+  if (!S.snapshot) return;
+  S.running = false; S.anim = null; S.contact = false; S.gapFrac = 1; S.base = null;
+  S.mat[0].rows = S.snapshot.rows[0]; S.mat[1].rows = S.snapshot.rows[1];
+  E.set(S.snapshot.E);
+  buildSystem(); updateZones();
+  S.simTime = 0; resetHistory();
+  S.init = [0, 1].map(m => Math.round(stats(m).avg));
+  renderAll();
+}
+function fullReset() {
+  S.running = false; S.heating = true; S.srcSync = false; S.tSync = false;
+  S.mat = clone(DEFAULT_MAT);
+  E.fill(S.ambient); Qsup[0] = Qsup[1] = 0;
+  S.simTime = 0; simDebt = 0;
+  buildSystem(); updateZones(); resetHistory();
+  renderAll();
+}
+function setScene(s) {
+  if (S.scene === s) return;
+  S.running = false; S.anim = null; S.contact = false; S.gapFrac = 1; S.base = null; S.scene = s;
+  document.body.classList.toggle('scene2', s === 2);
+  buildSystem(); updateZones();
+  S.simTime = 0; simDebt = 0; resetHistory();
+  if (s === 2) { takeSnapshot(); S.init = [0, 1].map(m => Math.round(stats(m).avg)); }
+  renderAll();
+  resize(true);
+}
+function startContact() {
+  S.running = false;
+  S.anim = { from: S.gapFrac, to: 0, t: 0, dur: 0.6, done: () => {
+    S.contact = true; buildSystem(); captureBase();
+    S.simTime = 0; simDebt = 0; resetHistory();
+    S.running = true; renderAll();
+  } };
+  renderAll();
+}
+function separate() {
+  S.running = false; S.contact = false; S.base = null;
+  buildSystem();
+  S.anim = { from: S.gapFrac, to: 1, t: 0, dur: 0.6, done: () => {
+    takeSnapshot(); S.init = [0, 1].map(m => Math.round(stats(m).avg)); renderAll();
+  } };
+  renderAll();
+}
+
+$('#runBtn').addEventListener('click', () => {
+  if (S.scene === 2 && !S.contact) { startContact(); return; }
+  S.running = !S.running; simDebt = 0; renderButtons();
+});
+$('#resetBtn').addEventListener('click', () => S.scene === 1 ? fullReset() : restoreSnapshot());
+$('#sepBtn').addEventListener('click', separate);
+$('#srcSyncBtn').addEventListener('click', () => {
+  S.srcSync = !S.srcSync;
+  if (S.srcSync) { S.mat[1].P = S.mat[0].P; S.mat[1].zone = S.mat[0].zone.slice(); updateZones(); }
+  renderMat(1); renderButtons();
+});
+$('#tSyncBtn').addEventListener('click', () => {
+  S.tSync = !S.tSync;
+  if (S.tSync) S.mat[1].Tset = S.mat[0].Tset;
+  renderMat(1); renderButtons();
+});
+$('#heatBtn').addEventListener('click', () => { S.heating = !S.heating; renderMat(0); renderMat(1); renderButtons(); });
+$('#sceneSeg').addEventListener('click', e => { const s = e.target.dataset && e.target.dataset.s; if (s) setScene(+s); });
+$('#tabSeg').addEventListener('click', e => {
+  const t = e.target.dataset && e.target.dataset.t;
+  if (t) { S.chartTab = t; renderButtons(); dirty = true; }
+});
+
+/* ================= 進階設定 ================= */
+const help = $('#help');
+$('#helpBtn').addEventListener('click', () => help.showModal());
+$('#helpClose').addEventListener('click', () => help.close());
+help.addEventListener('click', e => { if (e.target === help) help.close(); });
+const adv = $('#adv');
+$('#gearBtn').addEventListener('click', () => adv.open ? adv.close() : adv.show());
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && adv.open) adv.close(); });
+
+function renderAdv() {
+  $$('#unitSeg button').forEach(b => b.classList.toggle('on', b.dataset.u === S.unit));
+  $('#ambient').value = S.ambient; $('#ambOut').textContent = fmtT(S.ambient);
+  $('#speed').value = sliderFromSpeed(S.speed); $('#speedOut').textContent = `×${S.speed}`;
+  $$('input[name=cmode]').forEach(r => r.checked = r.value === S.contactMode);
+  $('#eff').value = sliderFromEff(S.contactEff); $('#effOut').textContent = fmtPct(S.contactEff);
+  $('#eff').disabled = S.contactMode !== 'manual';
+  $('#effRow').classList.toggle('is-disabled', S.contactMode !== 'manual');
+  $('#showBonds').checked = S.bonds;
+}
+$('#unitSeg').addEventListener('click', e => {
+  const u = e.target.dataset && e.target.dataset.u;
+  if (u) { S.unit = u; renderAll(); }
+});
+$('#ambient').addEventListener('input', e => {
+  S.ambient = +e.target.value;
+  if (S.scene === 1 && S.simTime === 0) { E.fill(S.ambient); resetHistory(); }
+  renderAdv(); renderMat(0); renderMat(1);
+});
+$('#speed').addEventListener('input', e => { S.speed = speedFromSlider(+e.target.value); renderAdv(); });
+$$('input[name=cmode]').forEach(r => r.addEventListener('change', e => {
+  S.contactMode = e.target.value; buildSystem(); renderAdv();
+}));
+$('#eff').addEventListener('input', e => { S.contactEff = effFromSlider(+e.target.value); buildSystem(); renderAdv(); });
+$('#showBonds').addEventListener('change', e => { S.bonds = e.target.checked; });
+$('#advReset').addEventListener('click', () => {
+  Object.assign(S, clone(DEFAULT_ADV));
+  buildSystem(); renderAll();
+});
+
+['input', 'change', 'click'].forEach(t => document.addEventListener(t, () => { dirty = true; lastUI = 0; }));
+
+/* ================= 拖曳溫控區與讀溫 ================= */
+function localXY(e) { const r = simC.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+function hitZone(x, y, tol) {
+  if (S.scene !== 1) return { mode: null };
+  const m = y < L.mid ? 0 : 1;
+  const [top, bot] = blockY(m);
+  if (y < top - L.labelH || y > bot + L.labelH) return { m, mode: null };
+  const x0 = S.mat[m].zone[0] * L.W, x1 = S.mat[m].zone[1] * L.W;
+  if (Math.abs(x - x0) <= tol) return { m, mode: 'l' };
+  if (Math.abs(x - x1) <= tol) return { m, mode: 'r' };
+  if (x > x0 && x < x1) return { m, mode: 'move' };
+  return { m, mode: null };
+}
+function updateHover(x, y) {
+  const m = y < L.mid ? 0 : 1, rows = S.mat[m].rows, g = curGap();
+  const rf = m === 0 ? rows - 0.5 - (L.mid - g / 2 - y) / L.sy : (y - L.mid - g / 2) / L.sy - 0.5;
+  const r = Math.max(0, Math.min(rows - 1, Math.round(rf)));
+  const c = Math.max(0, Math.min(COLS - 1, Math.round((x - L.mx) / L.sx)));
+  const d = Math.hypot(x - colX(c), y - rowY(m, r));
+  const prev = hovered;
+  hovered = d < Math.max(L.sx, L.sy) * 0.6 ? { m, r, c, i: idx(m, r, c) } : null;
+  if ((prev && prev.i) !== (hovered && hovered.i)) dirty = true;
+  lastUI = 0;
+}
+simC.addEventListener('pointerdown', e => {
+  const { x, y } = localXY(e);
+  updateHover(x, y);
+  const h = hitZone(x, y, e.pointerType === 'touch' ? 14 : 7);
+  if (!h.mode) return;
+  drag = { ...h, startX: x, z0: S.mat[h.m].zone.slice(), id: e.pointerId };
+  simC.setPointerCapture(e.pointerId);
+  simC.style.cursor = h.mode === 'move' ? 'grabbing' : 'ew-resize';
+  e.preventDefault();
+});
+simC.addEventListener('pointermove', e => {
+  const { x, y } = localXY(e);
+  if (drag && e.pointerId === drag.id) {
+    const d = (x - drag.startX) / L.W, minW = L.sx / L.W;
+    let [a, b] = drag.z0;
+    if (drag.mode === 'move') { const w = b - a; a = Math.max(0, Math.min(1 - w, a + d)); b = a + w; }
+    else if (drag.mode === 'l') a = Math.max(0, Math.min(b - minW, a + d));
+    else b = Math.max(a + minW, Math.min(1, b + d));
+    S.mat[drag.m].zone = [a, b];
+    if (S.srcSync) S.mat[1 - drag.m].zone = [a, b];
+    updateZones(); dirty = true;
+  } else {
+    const h = hitZone(x, y, 7);
+    simC.style.cursor = h.mode === 'move' ? 'grab' : h.mode ? 'ew-resize' : 'default';
+  }
+  updateHover(x, y);
+});
+function endDrag(e) { if (drag && e.pointerId === drag.id) { drag = null; simC.style.cursor = 'default'; } }
+simC.addEventListener('pointerup', endDrag);
+simC.addEventListener('pointercancel', endDrag);
+simC.addEventListener('pointerleave', e => { if (!drag && e.pointerType === 'mouse') { hovered = null; dirty = true; lastUI = 0; } });
+
+/* ================= 啟動 ================= */
+E.fill(S.ambient);
+resize(true);
+buildSystem(); updateZones(); resetHistory();
+renderAll();
+new ResizeObserver(() => resize(false)).observe(simC.parentElement);
+window.addEventListener('resize', () => resize(false));
+if (location.search.includes('debug')) window.__sim = { S, stats, totalC, theoryTeq, Qsup, get E() { return E; } };
+requestAnimationFrame(t => { lastT = t; frame(t); });
+})();
+</script>
+</body>
+</html>
