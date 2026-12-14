@@ -19,9 +19,38 @@
     s2InnerCups: []
   };
 
-  /* ================= 真實 2D 液體粒子對流與熱振動系統 ================= */
+  /* ================= 真實 2D 液體粒子對流與固體積分相位熱振動系統 ================= */
   const liquidFields = {};
+  const solidFields = {};
   let lastFieldClock = 0;
+
+  // 嚴格單調的溫度 → 振幅 & 角速度映射（高溫永遠振動更快且振幅更大）
+  function thermalVibration(temp) {
+    const norm = clamp((temp + 10) / 110, 0, 1);
+    return {
+      amp: 0.25 + norm * 2.75,      // 20°C ≈ 1.0px, 80°C ≈ 2.5px
+      omega: 4.5 + norm * 19.5      // 20°C ≈ 9.8 rad/s, 80°C ≈ 20.5 rad/s
+    };
+  }
+
+  function getSolidLattice(key, cols, rows) {
+    const existing = solidFields[key];
+    if (!existing || existing.cols !== cols || existing.rows !== rows) {
+      const cells = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const seed = (r + 1) * 17.3 + (c + 1) * 31.7;
+          cells.push({
+            r, c,
+            phaseX: seed % (Math.PI * 2),
+            phaseY: (seed * 1.43) % (Math.PI * 2)
+          });
+        }
+      }
+      solidFields[key] = { cols, rows, cells };
+    }
+    return solidFields[key];
+  }
 
   function getLiquidField(key, count) {
     if (!liquidFields[key] || liquidFields[key].length !== count) {
@@ -36,7 +65,11 @@
           const jitterV = (Math.sin(idx * 78.233) * 43758.5453) % 1;
           const u = clamp((c + 0.5 + (Math.abs(jitterU) - 0.5) * 0.45) / cols, 0.06, 0.94);
           const v = clamp((r + 0.5 + (Math.abs(jitterV) - 0.5) * 0.45) / rows, 0.06, 0.94);
-          pts.push({ u, v, phase: idx * 2.17 });
+          pts.push({
+            u, v,
+            phaseX: (idx * 2.17) % (Math.PI * 2),
+            phaseY: (idx * 3.11) % (Math.PI * 2)
+          });
           idx++;
         }
       }
@@ -113,9 +146,8 @@
       }
     }
 
-    // 繪製縮小 50% 的液體微觀粒子（半徑 ~2.0 px），並依局部熱源呈現細微溫度色差與熱振動
-    const baseAmp = 0.35 + clamp((liquidTemp + 10) / 110, 0, 1) * 2.5;
-    const baseFreq = 6 + clamp((liquidTemp + 10) / 110, 0, 1) * 14;
+    // 繪製縮小 50% 的液體微觀粒子（半徑 ~2.0 px），使用積分相位嚴格綁定局部溫度與振動速度
+    const stepDt = dtAnim > 0 ? Math.min(dtAnim, 0.05) : 0;
 
     ctx.save();
     for (let i = 0; i < pts.length; i++) {
@@ -133,10 +165,13 @@
         }
       }
 
-      const amp = 0.35 + clamp((localT + 10) / 110, 0, 1) * 2.5;
-      const freq = 6 + clamp((localT + 10) / 110, 0, 1) * 14;
-      const jx = Math.sin(clock * freq + p.phase) * amp;
-      const jy = Math.cos(clock * freq * 1.11 + p.phase * 1.37) * amp;
+      const { amp, omega } = thermalVibration(localT);
+      if (stepDt > 0) {
+        p.phaseX = (p.phaseX + omega * stepDt) % (Math.PI * 2);
+        p.phaseY = (p.phaseY + omega * 1.11 * stepDt) % (Math.PI * 2);
+      }
+      const jx = Math.sin(p.phaseX) * amp;
+      const jy = Math.cos(p.phaseY) * amp;
 
       const px = x + 6 + p.u * (w - 12) + jx;
       const py = y + 6 + p.v * (h - 12) + jy;
@@ -221,12 +256,46 @@
   }
 
   /**
-   * 繪製固體方塊（粒子縮小 50%：半徑 2.1px，細密晶格振動）
+   * 繪製固體方塊（粒子縮小 50%：半徑 2.1px，使用積分相位嚴格綁定溫度並支援空間溫度梯度）
+   * gradOpts: {
+   *   key: string,         // 穩定晶格識別鍵
+   *   dtAnim: number,      // 本幀推進時間（暫停時為 0）
+   *   seamSide: 'bottom' | 'top' | 'right' | 'left' | 'perimeter' | null,
+   *   seamTemp: number     // 接觸面／外圍液體溫度，用來產生真實空間溫度梯度
+   * }
    */
-  function drawSolidBlock(ctx, rect, block, label, isMicro, clock, isEq, showTempLabels) {
+  function drawSolidBlock(ctx, rect, block, label, isMicro, clock, isEq, showTempLabels, gradOpts) {
     const { x, y, w, h } = rect;
     const mat = MATERIALS[block.material];
     const col = tempToColor(block.temp);
+    const opts = gradOpts || {};
+    const seamSide = opts.seamSide || null;
+    const seamTemp = opts.seamTemp !== undefined ? opts.seamTemp : block.temp;
+    const hasGrad = !!seamSide && Math.abs(seamTemp - block.temp) > 0.35;
+
+    // 計算空間位置 (u, v) ∈ [0,1]×[0,1] 的局部溫度（保持平均值約等於 block.temp）
+    function localTempAt(u, v) {
+      if (!hasGrad) return block.temp;
+      const delta = (seamTemp - block.temp) * 0.72;
+      if (seamSide === 'bottom') {
+        // 接觸面在下方 (v=1)，遠端在上方 (v=0)
+        return block.temp + delta * (2 * v - 1);
+      } else if (seamSide === 'top') {
+        // 接觸面在上方 (v=0)，遠端在下方 (v=1)
+        return block.temp + delta * (1 - 2 * v);
+      } else if (seamSide === 'right') {
+        // 接觸面在右方 (u=1)，遠端在左方 (u=0)
+        return block.temp + delta * (2 * u - 1);
+      } else if (seamSide === 'left') {
+        // 接觸面在左方 (u=0)，遠端在右方 (u=1)
+        return block.temp + delta * (1 - 2 * u);
+      } else if (seamSide === 'perimeter') {
+        // 浸入液體：外緣接近液體溫度，核心保持固體內部溫度
+        const edgeDist = Math.min(u, 1 - u, v, 1 - v) * 2; // 0=表面, 1=中心
+        return block.temp + delta * (0.65 - edgeDist) * 0.9;
+      }
+      return block.temp;
+    }
 
     ctx.save();
     ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
@@ -235,11 +304,32 @@
 
     roundRect(ctx, x, y, w, h, 10);
     if (isMicro) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.fill();
+    } else if (hasGrad && seamSide !== 'perimeter') {
+      let grad;
+      if (seamSide === 'bottom' || seamSide === 'top') {
+        grad = ctx.createLinearGradient(x, y, x, y + h);
+        grad.addColorStop(0, tempToColor(localTempAt(0.5, 0)));
+        grad.addColorStop(0.5, tempToColor(block.temp));
+        grad.addColorStop(1, tempToColor(localTempAt(0.5, 1)));
+      } else {
+        grad = ctx.createLinearGradient(x, y, x + w, y);
+        grad.addColorStop(0, tempToColor(localTempAt(0, 0.5)));
+        grad.addColorStop(0.5, tempToColor(block.temp));
+        grad.addColorStop(1, tempToColor(localTempAt(1, 0.5)));
+      }
+      ctx.fillStyle = grad;
+      ctx.fill();
+    } else if (hasGrad && seamSide === 'perimeter') {
+      const grad = ctx.createRadialGradient(x + w / 2, y + h / 2, w * 0.1, x + w / 2, y + h / 2, w * 0.65);
+      grad.addColorStop(0, tempToColor(localTempAt(0.5, 0.5)));
+      grad.addColorStop(1, tempToColor(localTempAt(0, 0.5)));
+      ctx.fillStyle = grad;
       ctx.fill();
     } else {
       const grad = ctx.createLinearGradient(x, y, x, y + h);
-      grad.addColorStop(0, tempToColor(block.temp + 6));
+      grad.addColorStop(0, tempToColor(block.temp + 4));
       grad.addColorStop(1, col);
       ctx.fillStyle = grad;
       ctx.fill();
@@ -250,25 +340,33 @@
     ctx.strokeStyle = isEq ? '#10b981' : 'rgba(255, 255, 255, 0.45)';
     ctx.stroke();
 
-    // 微觀粒子晶格振動（粒子半徑縮小 50% 至 2.1px）
+    // 微觀粒子晶格振動（積分相位：嚴格高溫快、低溫慢，並依空間溫度梯度呈現色階與振動差）
     if (isMicro) {
       const cols = Math.max(5, Math.floor(w / 13));
       const rows = Math.max(4, Math.floor(h / 13));
       const stepX = w / (cols + 1);
       const stepY = h / (rows + 1);
-      const amp = 0.35 + clamp((block.temp + 10) / 110, 0, 1) * 2.6;
-      const freq = 6 + clamp((block.temp + 10) / 110, 0, 1) * 14;
+      const lat = getSolidLattice(opts.key || label, cols, rows);
+      const stepDt = opts.dtAnim > 0 ? Math.min(opts.dtAnim, 0.05) : 0;
 
-      ctx.fillStyle = col;
-      for (let r = 1; r <= rows; r++) {
-        for (let c = 1; c <= cols; c++) {
-          const seed = r * 17.3 + c * 31.7;
-          const jx = Math.sin(clock * freq + seed) * amp;
-          const jy = Math.cos(clock * freq * 1.13 + seed * 1.4) * amp;
-          ctx.beginPath();
-          ctx.arc(x + c * stepX + jx, y + r * stepY + jy, 2.1, 0, Math.PI * 2);
-          ctx.fill();
+      for (let i = 0; i < lat.cells.length; i++) {
+        const cell = lat.cells[i];
+        const u = (cell.c + 0.5) / cols;
+        const v = (cell.r + 0.5) / rows;
+        const localT = localTempAt(u, v);
+        const { amp, omega } = thermalVibration(localT);
+
+        if (stepDt > 0) {
+          cell.phaseX = (cell.phaseX + omega * stepDt) % (Math.PI * 2);
+          cell.phaseY = (cell.phaseY + omega * 1.13 * stepDt) % (Math.PI * 2);
         }
+
+        const jx = Math.sin(cell.phaseX) * amp;
+        const jy = Math.cos(cell.phaseY) * amp;
+        ctx.fillStyle = tempToColor(localT);
+        ctx.beginPath();
+        ctx.arc(x + (cell.c + 1) * stepX + jx, y + (cell.r + 1) * stepY + jy, 2.1, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
@@ -292,7 +390,7 @@
   }
 
   /* ================= 場景 1：固體接觸熱平衡 ================= */
-  function renderScenario1(ctx, w, h, state, pal) {
+  function renderScenario1(ctx, w, h, state, pal, dtAnim) {
     const s1 = state.s1;
     const isMicro = state.viewMode === 'micro';
     const isEq = s1.isContact && Math.abs(s1.blockA.temp - s1.blockB.temp) < 0.35;
@@ -317,8 +415,8 @@
       ctx.setLineDash([]);
       ctx.fillStyle = pal.muted;
       ctx.font = '600 11px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText('絕熱系統（無環境熱散失）', 38, floorY - 22);
+      ctx.textAlign = 'right';
+      ctx.fillText('絕熱系統（無環境熱散失）', w - 38, floorY - 22);
       ctx.restore();
     }
 
@@ -372,8 +470,26 @@
     hitboxes.s1BlockA = rectA;
     hitboxes.s1BlockB = rectB;
 
-    drawSolidBlock(ctx, rectB, s1.blockB, 'B', isMicro, state.animClock, isEq, state.showTempLabels);
-    drawSolidBlock(ctx, rectA, s1.blockA, 'A', isMicro, state.animClock, isEq, state.showTempLabels);
+    // 接觸時建立真實空間溫度梯度（接觸面過渡至介面溫度，遠端保持高／低溫）
+    const touching = s1.contactAnim > 0.85;
+    const kA = MATERIALS[s1.blockA.material].conductivity || 1;
+    const kB = MATERIALS[s1.blockB.material].conductivity || 1;
+    const seamT = (kA * s1.blockA.temp + kB * s1.blockB.temp) / (kA + kB);
+    const sideA = touching ? (s1.layout === 'vertical' ? 'bottom' : 'right') : null;
+    const sideB = touching ? (s1.layout === 'vertical' ? 'top' : 'left') : null;
+
+    drawSolidBlock(ctx, rectB, s1.blockB, 'B', isMicro, state.animClock, isEq, state.showTempLabels, {
+      key: 's1-B',
+      dtAnim,
+      seamSide: sideB,
+      seamTemp: seamT
+    });
+    drawSolidBlock(ctx, rectA, s1.blockA, 'A', isMicro, state.animClock, isEq, state.showTempLabels, {
+      key: 's1-A',
+      dtAnim,
+      seamSide: sideA,
+      seamTemp: seamT
+    });
 
     if (s1.contactAnim > 0.85 && state.showHeatArrows && !isEq) {
       const diff = s1.blockA.temp - s1.blockB.temp;
@@ -567,7 +683,13 @@
           isMicro,
           state.animClock,
           isEq,
-          false
+          false,
+          {
+            key: `s2-sol-${i}`,
+            dtAnim,
+            seamSide: sol.animProgress >= 0.92 ? 'perimeter' : null,
+            seamTemp: s2.liquid.temp
+          }
         );
 
         ctx.save();
@@ -962,7 +1084,7 @@
     ctx.fillRect(0, 0, w, h);
 
     if (dispState.scenario === 'solid-contact') {
-      renderScenario1(ctx, w, h, dispState, pal);
+      renderScenario1(ctx, w, h, dispState, pal, dtAnim);
     } else if (dispState.scenario === 'mix-equilibrium') {
       renderScenario2(ctx, w, h, dispState, pal, dtAnim);
     } else if (dispState.scenario === 'specific-heat') {
