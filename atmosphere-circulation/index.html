@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>地球大氣三胞環流 3D 互動模擬</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" class="loading-overlay">
+    <div class="loading-card">
+      <div class="loading-globe" aria-hidden="true">🌍</div>
+      <h2>地球大氣三胞環流 3D 模擬</h2>
+      <p id="loading-msg">正在載入 NOAA / NCEP 真實氣候數據...</p>
+      <div class="loading-bar-track">
+        <div id="loading-bar-fill" class="loading-bar-fill" style="width: 8%"></div>
+      </div>
+      <span class="loading-sub">資料來源：NOAA/NCEP-NCAR Reanalysis (1991–2020) ・ NOAA OISST v2 ・ CMAP</span>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">🌍</div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>地球大氣三胞環流</h1>
+            <button id="btn-help" class="help-btn" title="操作指南、物理原理與數據說明" aria-label="使用說明">?</button>
+          </div>
+          <span class="brand-sub">三胞環流・多高度風場・信風季風・陸海氣溫・地面與高空天氣圖</span>
+        </div>
+      </div>
+
+      <!-- View Mode Tabs -->
+      <nav class="mode-tabs" role="tablist" aria-label="顯示模式">
+        <button class="tab-btn active" data-view="3d" role="tab" aria-selected="true">3D 地球</button>
+        <button class="tab-btn" data-view="2d" role="tab" aria-selected="false">2D 天氣圖</button>
+        <button class="tab-btn" data-view="compare" role="tab" aria-selected="false">雙視窗比對</button>
+      </nav>
+
+      <!-- Pedagogy & Quick Actions -->
+      <div class="topbar-actions">
+        <div class="edu-toggle" role="group" aria-label="教學分齡模式">
+          <button id="btn-edu-junior" class="edu-btn" data-edu="junior" title="簡化介面：專注太陽直射、陸海溫差、信風季風與三胞概念">國中模式</button>
+          <button id="btn-edu-senior" class="edu-btn active" data-edu="senior" title="完整地科介面：多高度等壓面風場、500 hPa 高空天氣圖、垂直剖面與物理對照">高中模式</button>
+        </div>
+
+        <select id="select-camera" class="camera-select" title="快速切換教學視角" aria-label="快速切換教學視角">
+          <optgroup label="全球與三胞環流">
+            <option value="global">視角：全球全景（東亞／太平洋）</option>
+            <option value="meridian">視角：三胞側面正視（赤道平視）</option>
+            <option value="cellZoomNH">視角：北半球三胞近景（0°–90°N）</option>
+          </optgroup>
+          <optgroup label="季風、信風與氣候帶">
+            <option value="eastAsia">視角：東亞與台灣（季風／梅雨）</option>
+            <option value="indianMonsoon">視角：南亞與印度洋（越赤道季風）</option>
+            <option value="subtropicalBelt">視角：北緯 30° 撒哈拉沙漠帶</option>
+            <option value="pacific">視角：太平洋赤道信風帶（ITCZ）</option>
+            <option value="atlantic">視角：大西洋與歐洲盛行西風</option>
+          </optgroup>
+          <optgroup label="極地與高空急流">
+            <option value="arctic">視角：北極俯視（極胞與極渦）</option>
+            <option value="antarctic">視角：南極俯視（南半球咆哮西風）</option>
+          </optgroup>
+        </select>
+
+        <button id="btn-recenter" class="icon-btn" title="地球置中回畫面中央（清除平移偏移）" aria-label="地球置中">⌖</button>
+        <button id="btn-autorotate" class="icon-btn" title="地球緩慢自轉展示" aria-label="自動旋轉">⟳</button>
+        <button id="btn-reset" class="icon-btn" title="重置視角與預設圖層" aria-label="重置">↺</button>
+        <button id="btn-theme" class="icon-btn" title="切換深色／淺色模式" aria-label="切換深淺主題"><span id="theme-icon">☀️</span></button>
+        <button id="btn-fullscreen" class="icon-btn" title="全螢幕顯示" aria-label="全螢幕">⛶</button>
+        <button id="btn-toggle-sidebar" class="icon-btn" title="收合／展開右側控制面板" aria-label="收合控制欄" aria-expanded="true">◨</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Primary Visualization Stage -->
+      <section class="stage-area" id="stage-area">
+        <!-- 3D Globe Container -->
+        <div id="view-3d-wrap" class="view-layer active">
+          <canvas id="globe-canvas"></canvas>
+          <canvas id="globe-labels-canvas" class="overlay-labels-canvas"></canvas>
+        </div>
+
+        <!-- 2D Synoptic Map Container -->
+        <div id="view-2d-wrap" class="view-layer">
+          <canvas id="map2d-canvas"></canvas>
+          <div class="map2d-region-pills">
+            <button class="pill-mini active" data-region="global">全球投影</button>
+            <button class="pill-mini" data-region="eastAsia">聚焦東亞／台灣</button>
+          </div>
+        </div>
+
+        <!-- Compare Split View Container -->
+        <div id="view-compare-wrap" class="view-layer">
+          <div class="compare-toolbar">
+            <span>對比項目：</span>
+            <button class="pill-mini active" data-compare="jan_jul">1 月嚴冬 vs 7 月盛夏</button>
+            <button class="pill-mini" data-compare="rot_on_off">地球自轉 ON（三胞）vs OFF（單胞）</button>
+            <button class="pill-mini" data-compare="real_aqua">真實海陸 vs 均質水球</button>
+          </div>
+          <div class="compare-grid">
+            <div class="compare-pane">
+              <div class="compare-badge" id="compare-label-left">1 月（北半球冬季）</div>
+              <canvas id="compare-canvas-left"></canvas>
+            </div>
+            <div class="compare-pane">
+              <div class="compare-badge" id="compare-label-right">7 月（北半球夏季）</div>
+              <canvas id="compare-canvas-right"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top-Left Live Status HUD -->
+        <div class="hud-top-left" id="hud-status">
+          <div class="hud-title-row">
+            <span class="hud-month-badge" id="hud-month-badge">7 月</span>
+            <span class="hud-season-text" id="hud-season-text">北半球夏季・南半球冬季</span>
+          </div>
+          <div class="hud-sub-row" id="hud-subsolar-text">太陽直射緯度：21.5°N ・ 真實氣候態 (1991–2020)</div>
+          <div class="hud-badges" id="hud-badges"></div>
+          <div class="hud-case-summary hidden" id="hud-case-summary"></div>
+        </div>
+
+        <!-- Top-Right Quick City Probe Bookmarks -->
+        <div class="hud-top-right">
+          <div class="city-bar" id="city-bar" title="點擊地點即刻探測大氣數據">
+            <span class="city-bar-label">📍 快速探測：</span>
+          </div>
+        </div>
+
+        <!-- Bottom-Left Dynamic Colorbar & Symbol Legend -->
+        <div class="hud-legend" id="hud-legend">
+          <div class="legend-title" id="legend-title">地表氣溫 (2m, °C)</div>
+          <canvas id="legend-canvas" width="220" height="12"></canvas>
+          <div class="legend-ticks" id="legend-ticks"></div>
+          <div class="legend-symbols" id="legend-symbols"></div>
+        </div>
+
+        <!-- Floating Atmospheric Probe Card -->
+        <aside class="probe-card hidden" id="probe-card" aria-label="大氣探測儀">
+          <div class="probe-header">
+            <div>
+              <h3 id="probe-title">大氣探測儀</h3>
+              <span class="probe-coords" id="probe-coords">25.0°N, 121.5°E・海拔 120 m</span>
+            </div>
+            <button id="btn-close-probe" class="icon-btn-sm" aria-label="關閉探測儀">✕</button>
+          </div>
+          <div class="probe-metrics" id="probe-metrics"></div>
+          <div class="probe-chart-tabs">
+            <button class="probe-tab active" data-ptab="annual">全年 12 月氣候曲線</button>
+            <button class="probe-tab" data-ptab="sounding">垂直高空風場剖面</button>
+          </div>
+          <canvas id="probe-chart-canvas" width="300" height="128"></canvas>
+        </aside>
+
+        <!-- Collapsible 2D Meridional Cross-Section Panel -->
+        <section class="cross-section-panel hidden" id="cross-section-panel" aria-label="2D 經向垂直剖面圖">
+          <div class="cs-header">
+            <div class="cs-title-group">
+              <strong id="cs-title">2D 經向垂直剖面（三胞環流與噴射氣流）</strong>
+              <span id="cs-subtitle" class="cs-subtitle">全球緯向平均</span>
+            </div>
+            <div class="cs-actions">
+              <button class="pill-mini active" data-csmode="zonal">全球緯向平均</button>
+              <button class="pill-mini" data-csmode="sector">依剖面經度</button>
+              <button id="btn-close-cs" class="icon-btn-sm" aria-label="收合剖面圖">✕</button>
+            </div>
+          </div>
+          <canvas id="cross-section-canvas" width="540" height="185"></canvas>
+        </section>
+
+        <!-- Bottom-Center Time & Synoptic Case Controller -->
+        <div class="timeline-dock" id="timeline-dock">
+          <div class="timeline-row">
+            <button id="btn-play-season" class="play-btn" title="播放／暫停 1–12 月四季變化">▶</button>
+            <div class="month-slider-wrap">
+              <input id="slider-month" type="range" min="0" max="11.95" step="0.05" value="6" aria-label="月份滑桿" />
+              <div class="month-marks">
+                <span>1月</span><span>3月</span><span>5月</span><span>7月</span><span>9月</span><span>11月</span>
+              </div>
+            </div>
+            <div class="season-shortcuts">
+              <button class="season-btn" data-month="0">1月冬</button>
+              <button class="season-btn" data-month="3">4月春</button>
+              <button class="season-btn active" data-month="6">7月夏</button>
+              <button class="season-btn" data-month="9">10月秋</button>
+            </div>
+          </div>
+
+          <div class="case-row senior-only" id="case-row">
+            <span class="case-row-label">東亞典型個案：</span>
+            <button class="case-btn" data-case="cold_surge">❄️ 寒流 2016/01</button>
+            <button class="case-btn" data-case="meiyu">🌧️ 梅雨 2020/05</button>
+            <button class="case-btn" data-case="pacific_high">☀️ 副高 2022/07</button>
+            <button class="case-btn" data-case="typhoon">🌀 颱風 2015/08</button>
+            <button class="case-btn case-clear hidden" id="btn-exit-case">返回月平均氣候</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Collapsible Layer & Experiment Sidebar -->
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-scroll">
+
+          <!-- Group 0: Classroom Quick Camera Presets -->
+          <details class="ctrl-card">
+            <summary class="ctrl-summary">
+              <span class="ctrl-icon">📷</span>
+              <span>教學常用快速視角</span>
+            </summary>
+            <div class="ctrl-body">
+              <div class="radio-grid compact" id="camera-preset-group">
+                <button class="chip-btn active" data-cam="global">🌍 全球全景</button>
+                <button class="chip-btn" data-cam="meridian">🔄 三胞側面平視</button>
+                <button class="chip-btn" data-cam="cellZoomNH">📐 北半球三胞近景</button>
+                <button class="chip-btn" data-cam="eastAsia">🇹🇼 東亞與台灣</button>
+                <button class="chip-btn" data-cam="indianMonsoon">🇮🇳 南亞印度季風</button>
+                <button class="chip-btn" data-cam="subtropicalBelt">🏜️ 30°N 撒哈拉帶</button>
+                <button class="chip-btn" data-cam="pacific">🌊 太平洋信風帶</button>
+                <button class="chip-btn" data-cam="atlantic">⛵ 大西洋西風帶</button>
+                <button class="chip-btn" data-cam="arctic">❄️ 北極極渦俯視</button>
+                <button class="chip-btn" data-cam="antarctic">🧊 南極咆哮西風</button>
+              </div>
+              <button id="btn-recenter-side" class="action-btn secondary">
+                ⌖ 將地球置中回畫面中央（清除平移）
+              </button>
+            </div>
+          </details>
+
+          <!-- Group 1: Surface Thermal & Base -->
+          <details class="ctrl-card" open>
+            <summary class="ctrl-summary">
+              <span class="ctrl-icon">🌡️</span>
+              <span>地表熱力與海陸底圖</span>
+            </summary>
+            <div class="ctrl-body">
+              <div class="radio-grid" id="surface-layer-group">
+                <button class="chip-btn active" data-surface="natural">寫實海陸地形</button>
+                <button class="chip-btn" data-surface="t2m">地表氣溫 T2m</button>
+                <button class="chip-btn" data-surface="sst">海表溫度 SST</button>
+                <button class="chip-btn" data-surface="anomaly">陸海溫差距平</button>
+                <button class="chip-btn" data-surface="precip">月平均降水</button>
+              </div>
+              <div class="slider-row">
+                <label for="slider-terrain">3D 地形起伏</label>
+                <input id="slider-terrain" type="range" min="0" max="1" step="0.05" value="0.45" />
+              </div>
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-subsolar" checked />
+                <span>顯示太陽直射緯度線</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-grid" checked />
+                <span>顯示經緯線與回歸線／極圈</span>
+              </label>
+            </div>
+          </details>
+
+          <!-- Group 2: Multi-Level Wind & Monsoons -->
+          <details class="ctrl-card" open>
+            <summary class="ctrl-summary">
+              <span class="ctrl-icon">💨</span>
+              <span>多高度風場與信風／季風</span>
+            </summary>
+            <div class="ctrl-body">
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-wind" checked />
+                <span>動態風場粒子流線</span>
+              </label>
+              <div class="level-grid" id="wind-level-group">
+                <button class="level-btn active" data-level="1000">
+                  <strong>1000 hPa</strong><small>地面・信風/季風</small>
+                </button>
+                <button class="level-btn senior-only" data-level="850">
+                  <strong>850 hPa</strong><small>~1.5km 低空噴流</small>
+                </button>
+                <button class="level-btn senior-only" data-level="500">
+                  <strong>500 hPa</strong><small>~5.5km 西風波動</small>
+                </button>
+                <button class="level-btn" data-level="250">
+                  <strong>250 hPa</strong><small>~10.5km 高空噴流</small>
+                </button>
+              </div>
+              <div class="level-desc" id="wind-level-desc">
+                信風、季風、盛行西風；受地表摩擦力影響，風向斜交等壓線。
+              </div>
+              <label class="toggle-row senior-only">
+                <input type="checkbox" id="chk-dual-wind" />
+                <span>3D 雙層對照（地面＋250 hPa 高空）</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-monsoon" checked />
+                <span>信風帶與季風專題標註</span>
+              </label>
+            </div>
+          </details>
+
+          <!-- Group 3: Three-Cell Circulation & Vertical Flow -->
+          <details class="ctrl-card" open>
+            <summary class="ctrl-summary">
+              <span class="ctrl-icon">🔄</span>
+              <span>三胞環流與垂直氣流</span>
+            </summary>
+            <div class="ctrl-body">
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-cells" checked />
+                <span>3D 立體三胞環流拱環（經線剖面）</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-cell-shells" />
+                <span>全地球半透明三胞環流殼（360° 包覆）</span>
+              </label>
+              <div class="sub-box" id="cell-meridian-box">
+                <div class="mini-label">環流剖面經度位置</div>
+                <div class="radio-grid compact" id="cell-meridian-group">
+                  <button class="chip-btn" data-meridian="eastAsia">120°E 東亞</button>
+                  <button class="chip-btn" data-meridian="pacific">180° 太平洋</button>
+                  <button class="chip-btn" data-meridian="atlantic">30°W 大西洋</button>
+                  <button class="chip-btn active" data-meridian="quad">四經線全景</button>
+                </div>
+                <div class="slider-row">
+                  <label for="slider-meridian">自訂經度 <span id="val-meridian">120°E</span></label>
+                  <input id="slider-meridian" type="range" min="-180" max="180" step="5" value="120" />
+                </div>
+              </div>
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-vertical" />
+                <span>全球垂直氣流柱（500 hPa 上升／下沉）</span>
+              </label>
+              <label class="toggle-row senior-only">
+                <input type="checkbox" id="chk-cross-section" />
+                <span>顯示 2D 經向垂直剖面圖</span>
+              </label>
+            </div>
+          </details>
+
+          <!-- Group 4: Clouds & Precipitation -->
+          <details class="ctrl-card" open>
+            <summary class="ctrl-summary">
+              <span class="ctrl-icon">☁️</span>
+              <span>衛星雲圖與降水對流</span>
+            </summary>
+            <div class="ctrl-body">
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-clouds" checked />
+                <span>擬真 3D 衛星雲層（月平均總雲量）</span>
+              </label>
+              <div class="slider-row">
+                <label for="slider-cloud-opacity">雲層濃度</label>
+                <input id="slider-cloud-opacity" type="range" min="0.2" max="1" step="0.05" value="0.72" />
+              </div>
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-precip-overlay" />
+                <span>高亮赤道與鋒面多雨帶</span>
+              </label>
+            </div>
+          </details>
+
+          <!-- Group 5: Synoptic Weather Charts -->
+          <details class="ctrl-card" open>
+            <summary class="ctrl-summary">
+              <span class="ctrl-icon">🗺️</span>
+              <span>地面與高空天氣圖</span>
+            </summary>
+            <div class="ctrl-body">
+              <label class="toggle-row">
+                <input type="checkbox" id="chk-isobars" />
+                <span>地面天氣圖：海平面等壓線（4 hPa）＋ H/L</span>
+              </label>
+              <label class="toggle-row senior-only">
+                <input type="checkbox" id="chk-hgt500" />
+                <span>500 hPa 高空等高線（高亮 5880 副高線）</span>
+              </label>
+              <label class="toggle-row senior-only">
+                <input type="checkbox" id="chk-temp500" />
+                <span>500 hPa 等溫線（虛線）</span>
+              </label>
+              <label class="toggle-row senior-only">
+                <input type="checkbox" id="chk-barbs" />
+                <span>氣象風標 Wind Barbs（2D 天氣圖）</span>
+              </label>
+              <button id="btn-quick-eastasia-synoptic" class="action-btn">
+                聚焦東亞 2D 地面<span class="senior-only">＋500 hPa </span>天氣圖 →
+              </button>
+            </div>
+          </details>
+
+          <!-- Group 6: Physics Experiments -->
+          <details class="ctrl-card" open>
+            <summary class="ctrl-summary">
+              <span class="ctrl-icon">🧪</span>
+              <span>物理機制對照實驗</span>
+            </summary>
+            <div class="ctrl-body">
+              <label class="toggle-row experiment-row">
+                <input type="checkbox" id="chk-rotation" checked />
+                <div>
+                  <strong>地球自轉（科氏力）</strong>
+                  <small>關閉後轉為無偏轉「理想單胞環流」</small>
+                </div>
+              </label>
+              <label class="toggle-row experiment-row">
+                <input type="checkbox" id="chk-aquaplanet" />
+                <div>
+                  <strong>均質水球地球（去除海陸差異）</strong>
+                  <small>對照理想行星風帶 vs 真實季風系統</small>
+                </div>
+              </label>
+              <button id="btn-open-compare" class="action-btn secondary">
+                開啟左右雙視窗對比（1月 vs 7月）
+              </button>
+            </div>
+          </details>
+
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Help & Scientific Reference Modal -->
+  <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="help-modal-title">🌍 地球大氣三胞環流模擬 — 使用指南與科學說明</h2>
+        <button id="btn-close-help" class="icon-btn-sm" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <section>
+          <h3>操作方式</h3>
+          <ul>
+            <li><strong>3D 旋轉、平移與縮放</strong>：滑鼠左鍵或單指拖曳旋轉地球；<strong>滑鼠右鍵／中鍵、Shift＋左鍵或雙指拖曳可平移地球</strong>；滾輪或雙指開合縮放；點選頂部 <code>⌖</code> 可一鍵置中。</li>
+            <li><strong>大氣探測儀</strong>：直接<strong>點擊地球或 2D 地圖任一位置</strong>（或點擊右上角城市書籤），即可檢視該地的氣溫、海溫、氣壓、垂直氣流、各高度風速風向，以及全年 12 個月氣候曲線與垂直剖面。</li>
+            <li><strong>四季時間軸</strong>：拖曳底部滑桿或按「▶」連續觀察 1–12 月太陽直射點、ITCZ、三胞環流與冬夏季風反轉。</li>
+          </ul>
+        </section>
+        <section>
+          <h3>教學觀察建議</h3>
+          <ul>
+            <li><strong>國中推薦</strong>：切換「1月冬」與「7月夏」並打開「陸海溫差距平」＋「1000 hPa 地面風」，對比歐亞大陸冬冷夏熱如何驅動東亞東北／西南季風；開啟「雲圖」與「全球垂直氣流」看南北緯 30° 下沉乾燥帶。</li>
+            <li><strong>高中推薦</strong>：關閉再開啟「地球自轉（科氏力）」比較單胞與三胞環流；開啟「3D 雙層對照（地面＋250 hPa）」觀察哈德里胞高低空反向氣流與副熱帶噴流；切換至「2D 天氣圖」並點選 4 組東亞典型個案，追蹤 500 hPa <strong>5880 gpm</strong> 太平洋高壓線與等壓線疏密。</li>
+          </ul>
+        </section>
+        <section>
+          <h3>真實數據來源</h3>
+          <p>本模擬採用公開權威氣象再分析資料離線打包：</p>
+          <ul>
+            <li><strong>大氣風場（1000/850/500/250 hPa）、氣溫、海平面氣壓、500 hPa 重力位高度、垂直速度 ω、雲量與 8 層經向剖面</strong>：NOAA / NCEP-NCAR Reanalysis 1（1991–2020 三十年月氣候平均，以及 2015–2022 真實歷史單日個案）。</li>
+            <li><strong>海表溫度（SST）</strong>：NOAA OISST v2（1991–2020 月氣候平均）。</li>
+            <li><strong>月平均降水</strong>：CPC Merged Analysis of Precipitation（CMAP 1991–2020）。</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
