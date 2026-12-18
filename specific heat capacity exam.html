@@ -123,6 +123,11 @@ details.tbl summary{min-height:44px;display:flex;align-items:center;font-weight:
   .disp output{flex:1;text-align:right;font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3;min-height:1.3em;overflow-wrap:anywhere}
   .disp output.ph{color:var(--mute);opacity:.45}
   .disp .unit{font-size:12px;color:var(--mute);white-space:nowrap}
+  .ops{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-bottom:6px}
+  .ops button{height:40px;border:0;border-radius:10px;background:light-dark(#e3edfb,#1b2a40);color:var(--cold);font-size:20px;font-weight:700}
+  .ops button:active{transform:scale(.94)}
+  .calcnote{font-size:12px;color:var(--cold);margin:0 0 4px;font-weight:700}
+  .disp output.sm{font-size:19px}
   .keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:48px;gap:6px}
   .keys button{border:0;border-radius:10px;background:var(--soft);font-size:22px;font-weight:700;transition:transform .08s}
   .keys button:active{transform:scale(.94)}
@@ -148,6 +153,8 @@ details.tbl summary{min-height:44px;display:flex;align-items:center;font-weight:
     <div class="stepbox"><div class="dots" id="dots"></div><p id="stepQ"></p></div>
     <div id="numBox">
       <div class="disp" id="disp"><span class="lab" id="askLab">H =</span><output id="out" class="ph">0</output><span class="unit" id="unit">卡</span></div>
+      <div id="opsWrap" hidden><p class="calcnote">可輸入算式，例如 450÷(200×25)，送出後自動計算</p>
+      <div class="ops" id="ops"><button data-k="(">(</button><button data-k=")">)</button><button data-k="×">×</button><button data-k="÷">÷</button><button data-k="+">+</button><button data-k="−">−</button></div></div>
       <div class="keys" id="keys">
         <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button data-k="bk" class="fn" aria-label="退格">⌫</button>
         <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button><button data-k="c" class="fn">清除</button>
@@ -233,6 +240,7 @@ td i{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-alig
       <li>每關要答對指定題數，前面是基礎題（有分段引導），後面是挑戰題。</li>
       <li>答錯可以一直重試；按「看詳解」的題目不計分，會再出一題同類型的。</li>
       <li>證書會記錄「一次就答對」的題數和作答時間。</li>
+      <li id="hwCalc"></li>
     </ul>
     <div class="who">
       <label>班級 <input id="hwCls" inputmode="numeric" maxlength="4" autocomplete="off"></label>
@@ -502,12 +510,22 @@ function renderAsk(){
   cur.chart.mark=g&&stepping()&&a.t!=null?a.t:null;drawChart($('chart'));
   if(done)return;
   const num=a.type==='num';$('numBox').hidden=!num;$('choiceBox').hidden=num;
+  $('opsWrap').hidden=!calcOK();
   if(num){$('askLab').textContent=a.lab;$('unit').textContent=a.unit;showEntry()}
   else $('choiceBox').innerHTML=a.opts.map((t,i)=>`<button data-i="${i}"${t.length>6?' class="long"':''}>${t}</button>`).join('');
   $('goKey').textContent='送出';
   $('bHint').textContent=stepping()?'提示':`提示 ${hintN}/${cur.hints.length}`;
 }
-function showEntry(){const o=$('out');o.textContent=entry||'0';o.classList.toggle('ph',!entry)}
+function showEntry(){const o=$('out');o.textContent=entry||'0';o.classList.toggle('ph',!entry);o.classList.toggle('sm',entry.length>9)}
+const calcOK=()=>!!cur;
+function evalExpr(t){
+  let i=0;const peek=()=>t[i];
+  const num=()=>{const m=/^\d*\.?\d+|^\d+\.?/.exec(t.slice(i));if(!m)throw 0;i+=m[0].length;return parseFloat(m[0])};
+  const fac=()=>{if(peek()==='−'){i++;return -fac()}if(peek()==='('){i++;const v=ex();if(peek()!==')')throw 0;i++;return v}return num()};
+  const term=()=>{let v=fac();while(peek()==='×'||peek()==='÷'){const o=t[i++],w=fac();v=o==='×'?v*w:v/w}return v};
+  const ex=()=>{let v=term();while(peek()==='+'||peek()==='−'){const o=t[i++],w=term();v=o==='+'?v+w:v-w}return v};
+  try{const v=ex();return i===t.length&&isFinite(v)?v:NaN}catch(e){return NaN}
+}
 function updScore(){$('sOk').textContent=st.ok;$('sAll').textContent=st.all;$('sRun').textContent=st.run}
 function initBoard(){
   cur.bv={};cur.given=new Set();cur.filled=new Set();
@@ -561,7 +579,9 @@ function grade(ok,btn){
 }
 function submit(){
   if(!entry||entry==='.')return;
-  const v=parseFloat(entry),a=askNow().ans;
+  const isExpr=/[×÷+()]|.−/.test(entry),v=evalExpr(entry),a=askNow().ans;
+  if(isNaN(v)){$('fb').className='fb bad';$('fb').textContent='算式有誤，檢查一下括號和符號';return}
+  if(isExpr){cur.usedCalc=true;const o=$('out');o.textContent=`${entry} = ${fmt(v)}`;o.classList.add('sm')}
   grade(Math.abs(v-a)<=Math.max(Math.abs(a)*.01,.001));
 }
 function press(k){
@@ -571,8 +591,13 @@ function press(k){
   if(k==='ok')return submit();
   if(k==='bk')entry=entry.slice(0,-1);
   else if(k==='c')entry='';
-  else if(k==='.'){if(!entry.includes('.'))entry=(entry||'0')+'.'}
-  else if(entry.length<9)entry=(entry==='0'?'':entry)+k;
+  else{
+    const seg=entry.match(/[\d.]*$/)[0],max=calcOK()?24:9;
+    if(entry.length>=max)return;
+    if('()×÷+−'.includes(k)){if(!calcOK())return;entry+=k}
+    else if(k==='.'){if(!seg.includes('.'))entry+=(seg?'':'0')+'.'}
+    else entry=(seg==='0'?entry.slice(0,-1):entry)+k;
+  }
   showEntry();
 }
 function showHint(){
@@ -583,6 +608,7 @@ function showHint(){
   hintN++;$('bHint').textContent=`提示 ${hintN}/${cur.hints.length}`;
 }
 $('keys').addEventListener('click',e=>{const b=e.target.closest('button');if(b)press(b.dataset.k)});
+$('ops').addEventListener('click',e=>{const b=e.target.closest('button');if(b)press(b.dataset.k)});
 $('choiceBox').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||done)return;grade(+b.dataset.i===askNow().ans,b)});
 $('bHint').addEventListener('click',showHint);
 $('bSol').addEventListener('click',()=>{if(done)return;st.run=0;$('fb').className='fb';$('fb').textContent=st.hwLv?'看詳解的題目不計分，下一題會再出一題同類型的。':'看完詳解，下一題再挑戰！';finish(false,false)});
@@ -596,7 +622,8 @@ function nextQ(){
 $('bNext').addEventListener('click',nextQ);
 addEventListener('keydown',e=>{
   if(st.mode==='lab'||st.mode==='hw')return;
-  if(/^[0-9]$/.test(e.key))press(e.key);else if(e.key==='.')press('.');
+  const km={'*':'×','x':'×','/':'÷','+':'+','-':'−','(':'(',')':')'};
+  if(/^[0-9]$/.test(e.key))press(e.key);else if(e.key==='.')press('.');else if(km[e.key])press(km[e.key]);
   else if(e.key==='Backspace')press('bk');
   else if(e.key==='Enter'&&e.target.tagName!=='BUTTON'){e.preventDefault();press('ok')}
 });
@@ -650,7 +677,7 @@ function hwBarUpd(){
 function hwAfter(correct,first){
   const L=hw.lv[st.hwLv-1];
   L.ms+=Math.min(Date.now()-cur.qStart,6e5);
-  if(correct){L.done++;if(first)L.first++}
+  if(correct){L.done++;if(first)L.first++;if(cur.usedCalc)L.calc=(L.calc||0)+1}
   if(lvDone(st.hwLv)){
     const all=[1,2,3].every(lvDone);
     if(all&&!hw.fin)hw.fin=Date.now();
@@ -667,12 +694,14 @@ function renderHw(){
     const btn=ok?'已完成 ✓':!open?`先完成第${CN[i-2]}關`:L.done?'繼續':'開始';
     return `<div class="lvc${ok?' ok':!open?' lock':''}"><h3>第${CN[i-1]}關　${PLAN[i].name}</h3><p>答對 ${n} 題過關（基礎 ${L.q.filter(s=>s[0]===1).length}、挑戰 ${L.q.filter(s=>s[0]===2).length}）</p><div class="pbar"><i style="width:${Math.min(100,L.done/n*100)}%"></i></div><p>目前 ${Math.min(L.done,n)}/${n}・一次答對 ${L.first}</p><button data-i="${i}"${!open||ok?' aria-disabled="true"':''}>${btn}</button></div>`;
   }).join('');
+  $('hwCalc').textContent='可以用鍵盤上的 ( ) × ÷ + − 輸入算式讓網頁計算，證書會記錄用了幾題。';
   $('cert').hidden=!hw.fin;
   if(hw.fin)drawCert();
   $('hwReset').textContent='重新開始作業';$('hwReset').classList.remove('warn');
 }
 function enterHw(i){
   if(!hw.name.trim()||!String(hw.seat).trim()){$('hwMsg').textContent='請先填寫座號和姓名';return}
+  if(!hw.started){hw.started=true;hw.calc=true;hwSave()}
   $('hwMsg').textContent='';
   $('bNext').textContent='下一題';
   setMode(PLAN[i].mode,i);
@@ -707,6 +736,9 @@ async function drawCert(){
   hw.lv.forEach((L,i)=>[`第${CN[i]}關 ${PLAN[i+1].name}`,`${L.q.length} 題`,`${L.first} 題`,mmss(L.ms)].forEach((t,j)=>x.fillText(t,cols[j],rowsY[i+1])));
   x.beginPath();x.moveTo(200,rowsY[3]+22);x.lineTo(1200,rowsY[3]+22);x.stroke();
   x.font=F(900,30);[`合計`,`${tot} 題`,`${first} 題（${Math.round(rate*100)}%）`,mmss(ms)].forEach((t,j)=>x.fillText(t,cols[j],rowsY[4]));
+  const cu=hw.lv.reduce((a,L)=>a+(L.calc||0),0);
+  x.textAlign='center';x.font=F(500,24);x.fillStyle=mute;
+  x.fillText(cu?`使用算式計算：${cu} 題，自行計算：${tot-cu} 題`:'全部題目都自行計算，未使用算式計算',W/2,832);
   const title=rate>=.9?'比熱高手':rate>=.7?'穩紮穩打':'努力不懈';
   x.textAlign='left';x.font=F(500,24);x.fillStyle=mute;
   const d=new Date(hw.fin),p2=n=>String(n).padStart(2,'0');
