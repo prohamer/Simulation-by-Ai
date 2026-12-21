@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>circuit simulator V6</title>
+    <title>circuit V7</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
@@ -7288,6 +7288,8 @@
                 if (c.type === 'multimeter') { grow(c.x - MM_BOX.hw - 14, c.y + MM_BOX.top - 12, c.x + MM_BOX.hw + 14, c.y + MM_BOX.bottom + 30); return; }
                 grow(c.x - (small ? 12 : 70), c.y - (small ? 12 : 56), c.x + (small ? 12 : 70), c.y + (small ? 12 : 66));
             });
+            const ctrlBox = taskState.active ? taskControlBox() : null; // 對照組的框與標題
+            if (ctrlBox) { const mx = (ctrlBox.x1 + ctrlBox.x2) / 2, hw = ctrlBox.title.length * 9; grow(Math.min(ctrlBox.x1, mx - hw), ctrlBox.y1 - 34, Math.max(ctrlBox.x2, mx + hw), ctrlBox.y2); }
             state.wires.forEach(w => (w.waypoints || []).forEach(wp => grow(wp.x - 12, wp.y - 12, wp.x + 12, wp.y + 12)));
             state.drawings.forEach(d => {
                 if (d.points) d.points.forEach(p => grow(p.x - 12, p.y - 12, p.x + 12, p.y + 12));
@@ -7660,7 +7662,7 @@
                 near: (a, b, tol) => Math.abs(a - b) <= (tol === undefined ? 0.08 : tol),
                 node: (id, t) => topo.node(id, t),
                 nodes: (id) => terms(id).map(t => topo.node(id, t)),
-                bulbs: () => state.components.filter(c => c.type === 'bulb').map(c => c.id),
+                bulbs: () => state.components.filter(c => c.type === 'bulb' && !c.ctrl).map(c => c.id),
                 // 兩顆電池串聯 (一顆的 + 接另一顆的 −，接點上沒有其他元件)
                 batSeries() {
                     if (!byId.has('bat1') || !byId.has('bat2')) return false;
@@ -7794,6 +7796,7 @@
                 tasks: [
                     {
                         id: '1-1', title: '串聯 2 顆電池，加上 1 顆燈泡',
+                        control: 1, // 電路接好後，旁邊加上「1 顆電池＋1 顆燈泡」的對照組
                         goal: '把 2 顆電池串聯，再接上 1 顆燈泡，讓燈泡發亮。',
                         setup: () => tLoose(1),
                         conds: [
@@ -7807,6 +7810,7 @@
                     },
                     {
                         id: '1-2', title: '串聯 2 顆電池，再串聯 2 顆燈泡',
+                        control: 2, // 對照組：2 顆電池串聯＋1 顆燈泡 (也就是第 1 題的電路)
                         goal: '電池串聯，兩顆燈泡也串聯，讓兩顆燈泡都發亮。',
                         setup: () => tLoose(2),
                         conds: [
@@ -7821,6 +7825,7 @@
                     },
                     {
                         id: '1-3', title: '並聯 2 顆電池，加上 1 顆燈泡',
+                        control: 1,
                         goal: '把 2 顆電池並聯，再接上 1 顆燈泡，讓燈泡發亮。',
                         setup: () => tLoose(1),
                         conds: [
@@ -7841,7 +7846,12 @@
                             { t: '兩顆燈泡並聯', ok: x => x.parallel('L1', 'L2'), bad: '兩顆燈泡要並聯：兩顆燈泡的兩端分別接在一起，再接到電池兩端。' },
                             { t: '兩顆燈泡都亮', ok: x => x.lit('L1') && x.lit('L2'), bad: '有燈泡沒亮，檢查每一顆燈泡是否都接在電池兩端。' }
                         ],
-                        mark: { kind: 'nodes', prompt: '點一下「並聯的起點」和「終點」（電流分岔與匯合的地方），點端子或電線都可以。', targets: x => x.nodes('L1'), wrong: '這裡電流沒有分岔，不是並聯的起點或終點，再找找看。' },
+                        mark: { kind: 'nodes', prompt: '點一下兩顆燈泡並聯的「起點」和「終點」：電流分成兩路、再合成一路的那個接點（端子或黑點）。', targets: x => x.nodes('L1'), split: () => ['L1', 'L2'], wrong: '這裡不是兩顆燈泡電流分岔或匯合的地方，再找找看。' },
+                        verify: {
+                            prompt: '驗證看看：讓其中 1 顆燈泡斷開（點選燈泡按右側「模擬燈泡燒毀」，或拔掉它的一條電線），觀察另一顆燈泡。',
+                            ok: x => { const on = id => state.components.some(c => c.id === id) && x.lit(id); return on('L1') !== on('L2'); },
+                            done: '✅ 一顆斷開了，另一顆仍然亮著！回答任務卡上的問題'
+                        },
                         quiz: { q: '如果其中一顆燈泡燒壞了，另一顆會？', opts: ['跟著熄滅', '仍然亮著', '變得更亮'], ans: [1] },
                         hints: ['並聯時每顆燈泡各自有一條路，像兩條平行的車道。', '先把甲、乙的左端連在一起、右端也連在一起，再把這兩個連接處分別接到電池的 + 和 −。'],
                         explain: '並聯時電流在起點分岔、到終點匯合，每顆燈泡都直接接在電池兩端，所以一顆燒壞，另一顆照樣亮。家裡的電器都是並聯。'
@@ -7891,13 +7901,14 @@
                                 bad: '第三顆燈泡要接在並聯組合「之外」，讓全部電流都流過它。'
                             }
                         ],
-                        mark: { kind: 'nodes', prompt: '點一下這兩顆並聯燈泡的「起點」和「終點」。', targets: x => { const p = x.findPair((a, b) => x.parallel(a, b)); return p ? x.nodes(p[0]) : []; }, wrong: '這裡電流沒有分岔，不是並聯的起點或終點，再找找看。' },
+                        mark: { kind: 'nodes', prompt: '點一下這兩顆並聯燈泡的「起點」和「終點」：電流分成兩路、再合成一路的那個接點（端子或黑點）。', targets: x => { const p = x.findPair((a, b) => x.parallel(a, b)); return p ? x.nodes(p[0]) : []; }, split: x => { const p = x.findPair((a, b) => x.parallel(a, b)); return p ? [p[0], p[1]] : []; }, wrong: '這裡不是並聯燈泡電流分岔或匯合的地方，再找找看。' },
                         quiz: { q: '三顆燈泡中，哪一顆最亮？', opts: ['並聯中的其中一顆', '三顆一樣亮', '串接在幹線上的那顆'], ans: [2] },
                         hints: ['先把兩顆燈泡並聯成一組，再把這一組當作「一顆」，和第三顆串聯。', '例：甲、乙兩端分別接在一起；從這組的一端接到丙，丙的另一端和這組的另一端分別接到電池組。'],
                         explain: '幹線上的燈泡要通過全部電流（兩條支路相加），分到的電壓也比較大（約 2 V，並聯的兩顆各約 1 V），所以最亮。'
                     },
                     {
                         id: '1-8', adv: true, title: '先串聯 2 顆燈泡，再並聯 1 顆燈泡',
+                        control: 1,
                         goal: '電池串聯；兩顆燈泡串成一條，第三顆並聯在這一條的兩端，最後指出並聯的起點與終點。',
                         setup: () => tLoose(3),
                         conds: [
@@ -7910,7 +7921,7 @@
                                 bad: '第三顆燈泡的兩端，要分別接到串聯那一條的頭和尾。'
                             }
                         ],
-                        mark: { kind: 'nodes', prompt: '點一下並聯的「起點」和「終點」。', targets: x => { const p = x.findPair((a, b) => x.series(a, b)); return p ? x.nodes(p[2]) : []; }, wrong: '這裡電流沒有分岔，不是並聯的起點或終點，再找找看。' },
+                        mark: { kind: 'nodes', prompt: '點一下並聯的「起點」和「終點」：電流分成兩路、再合成一路的那個接點（端子或黑點）。', targets: x => { const p = x.findPair((a, b) => x.series(a, b)); return p ? x.nodes(p[2]) : []; }, split: x => { const p = x.findPair((a, b) => x.series(a, b)); return p ? [p[2], p[0], p[1]] : []; }, wrong: '這裡不是電流分岔或匯合的地方，再找找看。' },
                         quiz: { q: '三顆燈泡中，哪一顆最亮？', opts: ['串聯的其中一顆', '單獨並聯的那顆', '三顆一樣亮'], ans: [1] },
                         hints: ['先把兩顆燈泡串成一條，再讓第三顆和「這一整條」並排。', '第三顆的兩端，分別接到串聯那一條的頭和尾。'],
                         explain: '單獨的那顆直接接在電池兩端，得到 3 V；串聯的兩顆平分 3 V，各只有 1.5 V，所以單獨那顆最亮。'
@@ -8572,6 +8583,14 @@
             // 量測格在完成主要題目後仍可繼續填 (例如進階的選填格)
             let fillRes = { filled: [] };
             if (t.items && taskState.phase !== 'gate' && taskState.phase !== 'predict') fillRes = taskFillItems(t, x);
+            if (taskState.phase === 'verify') {
+                let ok = false;
+                try { ok = !!t.verify.ok(x); } catch (err) { ok = false; }
+                if (ok) {
+                    taskState.phase = t.quiz ? 'quiz' : 'done';
+                    if (taskState.phase === 'done') taskComplete(); else showToast(t.verify.done || '✅ 驗證完成！');
+                }
+            }
             if (taskState.phase === 'work') {
                 if (t.conds) {
                     const res = t.conds.map(cd => { try { return !!cd.ok(x); } catch (err) { return false; } });
@@ -8654,13 +8673,50 @@
             return '';
         }
 
+        // 對照組：在學生電路的右邊，放一組已接好的「1 顆電池＋1 顆燈泡」(同一種燈泡)，方便比較亮度
+        function taskAddControl() {
+            const kind = curTask().control;
+            if (!kind || state.components.some(c => c.ctrl)) return;
+            const own = state.components.filter(c => !c.ctrl);
+            if (!own.length) return;
+            const minY = Math.min(...own.map(c => c.y)), maxY = Math.max(...own.map(c => c.y));
+            const maxX = Math.max(...own.map(c => c.x));
+            const cx = maxX + 230, midY = (minY + maxY) / 2;
+            const bulb = tBulb('ctrl_L', cx, midY - 100, '對照組燈泡');
+            const add = [bulb], wires = [];
+            if (kind === 2) { // 2 顆電池串聯＋1 顆燈泡
+                const b1 = tBat('ctrl_bat1', cx - 70, midY + 120, '對照組電池1'), b2 = tBat('ctrl_bat2', cx + 70, midY + 120, '對照組電池2');
+                add.push(b1, b2);
+                wires.push(tWire('ctrl_bat1', 'pos', 'ctrl_bat2', 'neg', T_BLK), tWire('ctrl_bat2', 'pos', 'ctrl_L', 't2', T_RED), tWire('ctrl_L', 't1', 'ctrl_bat1', 'neg', T_BLK));
+            } else {
+                add.push(tBat('ctrl_bat', cx, midY + 120, '對照組電池'));
+                wires.push(tWire('ctrl_bat', 'pos', 'ctrl_L', 't2', T_RED), tWire('ctrl_L', 't1', 'ctrl_bat', 'neg', T_BLK));
+            }
+            add.forEach(c => { c.ctrl = true; });
+            wires.forEach(w => { w.ctrl = true; });
+            state.components.push(...add);
+            state.wires.push(...wires);
+            setTimeout(() => { fitView(); render(); }, 30);
+        }
+        function taskControlBox() {
+            const cs = state.components.filter(c => c.ctrl);
+            if (!cs.length) return null;
+            const xs = cs.map(c => c.x), ys = cs.map(c => c.y);
+            const two = cs.filter(c => c.type === 'battery').length > 1;
+            return { x1: Math.min(...xs) - 95, y1: Math.min(...ys) - 80, x2: Math.max(...xs) + 95, y2: Math.max(...ys) + 70,
+                     title: two ? '對照組：2 顆電池串聯＋1 顆燈泡' : '對照組：1 顆電池＋1 顆燈泡' };
+        }
+
         function taskWorkDone(x) {
             const t = curTask();
             taskState.feedback = '';
             if (t.mark) {
                 taskState.phase = 'mark';
                 taskState.marks = [];
-                if (t.mark.kind === 'nodes') taskState.data.targets = t.mark.targets(x);
+                if (t.mark.kind === 'nodes') {
+                    taskState.data.targets = t.mark.targets(x);
+                    taskState.data.split = t.mark.split ? t.mark.split(x) : [];
+                }
                 else taskState.data.shorted = x.bulbs().find(id => x.shortedInCircuit(id) && x.dark(id));
                 showToast('✅ 電路接對了！接著在畫布上指出位置');
             } else if (t.quiz) {
@@ -8669,11 +8725,16 @@
             } else {
                 taskComplete();
             }
+            if (t.control) {
+                taskAddControl();
+                showToast(`✅ 電路接對了！右邊加上了對照組（${t.control === 2 ? '2 顆電池串聯＋1 顆燈泡' : '1 顆電池＋1 顆燈泡'}），比較一下燈泡亮度`);
+            }
         }
 
         function taskAdvanceAfterMark() {
             const t = curTask();
-            if (t.quiz) taskState.phase = 'quiz';
+            if (t.verify) taskState.phase = 'verify';
+            else if (t.quiz) taskState.phase = 'quiz';
             else taskComplete();
         }
 
@@ -8724,7 +8785,19 @@
             if (!taskState.active || taskState.phase !== 'mark') return false;
             const t = curTask();
             if (t.mark.kind === 'nodes') {
-                taskMarkNode(buildTopo(null).node(wire.from.compId, wire.from.termId), { x: state.mousePos.x, y: state.mousePos.y }, `${wire.from.compId}:${wire.from.termId}`);
+                // 點在電線上：以比較靠近的那一端 (接點) 來判斷；點在電線中間則提示改點接點
+                const ends = ['from', 'to'].map(s => {
+                    const c = state.components.find(o => o.id === wire[s].compId);
+                    const p = c ? getTerminalWorldPos(c, wire[s].termId) : { x: 1e9, y: 1e9 };
+                    return { s, p, d: Math.hypot(p.x - state.mousePos.x, p.y - state.mousePos.y) };
+                }).sort((a, b) => a.d - b.d);
+                const e = ends[0];
+                if (e.d > 36) {
+                    taskState.markMsg = '分岔點是電線交會的「接點」：請點端子或黑點，不要點電線中間。';
+                    render();
+                    return true;
+                }
+                taskMarkNode(buildTopo(null).node(wire[e.s].compId, wire[e.s].termId), e.p, `${wire[e.s].compId}:${wire[e.s].termId}`);
                 return true;
             }
             if (taskTestShortWire(wire)) {
@@ -8739,12 +8812,57 @@
             return true;
         }
 
+        // 這個接點是不是真正的分岔 / 匯合點？
+        // 把這個接點拿掉後，看接在同一個節點上的元件被分成幾個方向：
+        //   至少 3 個方向 (進來和出去的電流條數不同)，而且並聯的那幾顆燈泡各在不同方向，才算數。
+        // 例：電池正極只接 1 條線到燈泡 → 只有「電池」和「燈泡們」2 個方向，雖然等電位，但電流沒有在這裡分岔。
+        function taskBranchAt(key, n) {
+            const topo = buildTopo(null);
+            const keys = [];
+            state.components.forEach(c => COMP_DEFS[c.type].terminals.forEach(t => {
+                const k = `${c.id}:${t.id}`;
+                if (topo.node(c.id, t.id) === n) keys.push(k);
+            }));
+            const adj = new Map(keys.map(k => [k, []]));
+            const link = (a, b) => { if (adj.has(a) && adj.has(b)) { adj.get(a).push(b); adj.get(b).push(a); } };
+            state.wires.forEach(w => link(`${w.from.compId}:${w.from.termId}`, `${w.to.compId}:${w.to.termId}`));
+            state.components.forEach(c => { // 閉合開關、安培計等也算導通 (和 buildTopo 一致)
+                if (c.type === 'switch' && c.closed) link(`${c.id}:t1`, `${c.id}:t2`);
+                else if (c.type === 'ammeter') link(`${c.id}:neg`, `${c.id}:pos`);
+            });
+            const side = new Map([[key, 'P']]);
+            let pieces = 0;
+            keys.forEach(k => {
+                if (side.has(k)) return;
+                const id = ++pieces, stack = [k];
+                side.set(k, id);
+                while (stack.length) {
+                    const cur = stack.pop();
+                    adj.get(cur).forEach(nb => { if (!side.has(nb)) { side.set(nb, id); stack.push(nb); } });
+                }
+            });
+            const compOf = (k) => state.components.find(c => c.id === k.split(':')[0]);
+            const isLoad = (c) => c && !c.isFreeWireEnd && !TOPO_SKIP.includes(c.type);
+            const dirs = new Set();
+            keys.forEach(k => { if (isLoad(compOf(k))) dirs.add(side.get(k)); });
+            if (dirs.size < 3) return { ok: false, dirs: dirs.size };
+            const split = (taskState.data.split || []).map(id => keys.find(k => k.startsWith(id + ':'))).filter(Boolean);
+            const sides = new Set(split.map(k => side.get(k)));
+            return { ok: sides.size === split.length, dirs: dirs.size };
+        }
+
         function taskMarkNode(n, pos, key) {
             const t = curTask();
             const targets = taskState.data.targets || [];
+            const br = targets.includes(n) && key ? taskBranchAt(key, n) : { ok: true };
             if (!targets.includes(n)) {
                 taskState.attempts++;
                 taskState.markMsg = t.mark.wrong;
+            } else if (!br.ok) {
+                taskState.attempts++;
+                taskState.markMsg = br.dirs < 3
+                    ? '這一點和並聯的起點（或終點）是同一條電線連著、電壓相同，但電流在這裡沒有分岔：進來 1 條、出去也只有 1 條。找電流分成兩路的那個接點。'
+                    : '這裡電流有分岔，但分出去的不是那兩顆並聯的燈泡。再找找看兩顆燈泡的電流從哪裡分開。';
             } else if (taskState.marks.some(mk => mk.node === n)) {
                 taskState.markMsg = '這個點已經找到了，再找另一個。';
             } else {
@@ -8774,8 +8892,17 @@
             const layer = document.getElementById('task-layer');
             if (!layer) return;
             layer.innerHTML = '';
-            if (!taskState.active || !taskState.marks.length) return;
+            if (!taskState.active) return;
             const NS = 'http://www.w3.org/2000/svg';
+            const box = taskControlBox();
+            if (box) {
+                const g = document.createElementNS(NS, 'g');
+                g.style.pointerEvents = 'none';
+                g.innerHTML = `<rect x="${box.x1}" y="${box.y1}" width="${box.x2 - box.x1}" height="${box.y2 - box.y1}" rx="16" fill="none" stroke="#d97706" stroke-width="2.5" stroke-dasharray="10 7"/>
+                    <text x="${(box.x1 + box.x2) / 2}" y="${box.y1 - 12}" text-anchor="middle" font-size="17" font-weight="bold" fill="#b45309" paint-order="stroke" stroke="#ffffff" stroke-width="5">${box.title}</text>`;
+                layer.appendChild(g);
+            }
+            if (!taskState.marks.length) return;
             const ring = (x, y, label) => {
                 const g = document.createElementNS(NS, 'g');
                 g.style.pointerEvents = 'none';
@@ -8981,6 +9108,9 @@
                         const need = t.mark.kind === 'nodes' ? `（已找到 ${S.marks.length}／2）` : '';
                         body += `<div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 font-bold">👆 ${esc(t.mark.prompt)} ${need}</div>`;
                         if (S.markMsg) body += `<div class="text-[11px] text-rose-600 font-bold">${esc(S.markMsg)}</div>`;
+                    }
+                    if (S.phase === 'verify') {
+                        body += `<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 font-bold">🔎 ${esc(t.verify.prompt)}</div>`;
                     }
                     if (S.phase === 'work' && S.feedback) {
                         body += `<div class="p-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800 leading-snug flex gap-1.5"><i class="fa-solid fa-circle-exclamation mt-0.5"></i><span>${esc(S.feedback)}</span></div>`;
