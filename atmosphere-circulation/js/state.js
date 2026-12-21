@@ -16,14 +16,16 @@ export const CAMERA_PRESETS = {
 };
 
 export const CITY_BOOKMARKS = [
-  { id: 'taipei', name: '台北', lat: 25.0, lon: 121.5, note: '東亞季風與梅雨交會帶' },
-  { id: 'tokyo', name: '東京', lat: 35.7, lon: 139.7, note: '中緯度西風與高空噴流核心' },
-  { id: 'singapore', name: '新加坡', lat: 1.3, lon: 103.8, note: '赤道 ITCZ 對流多雨帶' },
-  { id: 'sahara', name: '撒哈拉', lat: 23.0, lon: 12.0, note: '副熱帶高壓下沉沙漠帶' },
-  { id: 'mumbai', name: '孟買', lat: 19.1, lon: 72.9, note: '南亞印度季風反轉區' },
-  { id: 'london', name: '倫敦', lat: 51.5, lon: -0.1, note: '盛行西風與北大西洋暖流' },
-  { id: 'siberia', name: '西伯利亞', lat: 60.0, lon: 105.0, note: '冬季蒙古／西伯利亞冷高壓源地' },
-  { id: 'southpole', name: '南極點', lat: -87.5, lon: 0.0, note: '極地高壓冷下沉區' },
+  { id: 'yunlin',    name: '雲林',    lat: 23.7,  lon: 120.4, note: '緊鄰北回歸線・東亞冬夏季風反轉（對照同緯度撒哈拉）' },
+  { id: 'sahara',    name: '撒哈拉',  lat: 23.0,  lon: 12.0,  note: '北回歸線副熱帶高壓下沉沙漠帶' },
+  { id: 'singapore', name: '新加坡',  lat: 1.3,   lon: 103.8, note: '赤道 ITCZ 對流多雨帶・年溫差極小' },
+  { id: 'mumbai',    name: '孟買',    lat: 19.1,  lon: 72.9,  note: '南亞印度季風冬乾夏暴雨典型區' },
+  { id: 'tokyo',     name: '東京',    lat: 35.7,  lon: 139.7, note: '中緯度盛行西風與冬季高空噴射氣流核心' },
+  { id: 'rome',      name: '羅馬',    lat: 41.9,  lon: 12.5,  note: '地中海型氣候（行星風帶季移：夏乾副高、冬雨西風）' },
+  { id: 'london',    name: '倫敦',    lat: 51.5,  lon: -0.1,  note: '盛行西風與北大西洋暖流溫和調節' },
+  { id: 'siberia',   name: '西伯利亞', lat: 60.0, lon: 105.0, note: '冬季蒙古／西伯利亞冷高壓源地' },
+  { id: 'lima',      name: '利馬',    lat: -12.0, lon: -77.0, note: '秘魯寒流沿岸乾燥帶與湧升流代表' },
+  { id: 'southpole', name: '南極點',  lat: -87.5, lon: 0.0,   note: '極地高壓冷下沉與最低對流層頂' },
 ];
 
 export const WIND_LEVELS = {
@@ -71,8 +73,9 @@ export const defaultState = {
 
   // Surface base layer: 'natural' | 't2m' | 'sst' | 'anomaly' | 'precip'
   surfaceLayer: 'natural',
+  oceanMode: 'water', // 'water' (寫實海水) | 'bathymetry' (退去海水看海底地形) | 'dark' (簡約暗海)
   surfaceOpacity: 0.82,
-  terrainExaggeration: 0.45,
+  terrainExaggeration: 0.55,
   showSubsolar: true,
   showCoastlines: true,
   showGridLines: true,
@@ -82,19 +85,34 @@ export const defaultState = {
   windLevel: 1000, // 1000 | 850 | 500 | 250
   showDualWind: false, // Simultaneously show 1000 hPa + 250 hPa in 3D
   windSpeedScale: 1.0,
-  showMonsoonOverlay: true,
+  simSpeedMult: 1.0, // Quick playback multiplier (0.5x / 1x / 2x / 3x)
+  showMonsoonOverlay: false,
 
   // Three-cell circulation & vertical flow
-  showThreeCells: true,
+  showThreeCells: false,
   showCellShells: false, // 360° full-globe translucent three-cell atmospheric shells enveloping Earth
-  cellMeridianMode: 'quad', // 'eastAsia' (120E) | 'pacific' (180) | 'atlantic' (330/30W) | 'quad' | 'custom'
-  cellCustomLon: 120,
+  cellMeridianMode: 'quad', // 'pacWest' (150E) | 'eastAsia' (120E) | 'pacific' (180) | 'atlantic' (30W) | 'quad' | 'custom'
+  cellCustomLon: 150,
+  quadBaseLon: 150, // Primary meridian of the 4-meridian ring -> [150E, 120W, 30W, 60E]
+  cellTubeScale: 1.0,
   showVerticalFlow: false,
   showCrossSection: false,
   crossSectionMode: 'zonal', // 'zonal' | 'sector'
 
+  // Advanced customizable styling (collapsed card)
+  showLabels: true,       // Global shortcut (L) to hide/show all text labels
+  gridColor: '#94a3b8',
+  gridBoldMode: false,    // Bold/thick graticule mode for bright classroom projectors
+  gridDenseMode: false,   // Dense 15° graticule (default 30° + tropics & polar circles)
+  gridOpacity: 0.36,
+
+  // Ocean Currents (NOAA/NCEP GODAS 5m Monthly Climatology)
+  showOceanCurrents: false,
+  showCurrentLabels: true,
+  showSecondaryCurrents: false, // Seasonal East Asia / Taiwan secondary currents (China Coastal, Kuroshio Branch, Tsushima)
+
   // Clouds & Precipitation
-  showClouds: true,
+  showClouds: false,
   cloudOpacity: 0.72,
   showPrecipOverlay: false,
 
@@ -109,9 +127,17 @@ export const defaultState = {
   earthRotation: true, // true = 3-cell Coriolis, false = 1-cell non-rotating
   aquaplanet: false,   // false = real land-sea, true = zonal-mean water planet
 
+  // Phase D1: Extratropical Cyclone & 3D Cold/Warm/Occluded Fronts
+  showCyclone3D: false,
+  cycloneStage: 0.5, // 0 = 初生, 0.5 = 成熟冷暖鋒, 1.0 = 囚錮期
+  frontSectionMode: 'both', // 'both' | 'cold' | 'warm' | 'occluded'
+
+  // Phase D2: ENSO (Real NOAA 2015-12 El Nino / 2010-12 La Nina) & 3D Pacific Walker Cell
+  ensoMode: 'off', // 'off' | 'normal' | 'el_nino' | 'la_nina'
+
   // UI & Probe
   theme: 'dark',
-  sidebarOpen: true,
+  sidebarOpen: typeof window !== 'undefined' ? window.innerWidth > 1080 : true,
   probePoint: null, // { lat, lon, label? }
   probeChartTab: 'annual', // 'annual' | 'sounding'
   autoRotateGlobe: false,
@@ -156,11 +182,8 @@ class Store {
         showWind: true,
         windLevel: 1000,
         showDualWind: false,
-        showMonsoonOverlay: true,
-        showThreeCells: true,
         showVerticalFlow: false,
         showCrossSection: false,
-        showClouds: true,
         showPrecipOverlay: false,
         showSurfaceIsobars: false,
         showHgt500: false,
@@ -173,8 +196,6 @@ class Store {
       this.set({
         eduLevel: 'senior',
         showWind: true,
-        showThreeCells: true,
-        showClouds: true,
         showSurfaceIsobars: true,
         showHgt500: false,
         showCrossSection: true,

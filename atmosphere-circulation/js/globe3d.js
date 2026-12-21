@@ -207,6 +207,205 @@ class WindStreamLayer {
   }
 }
 
+/**
+ * Compute warm (red-orange) vs cold (sapphire-cyan) RGB color for an ocean current particle
+ * based on poleward/equatorward heat transport + real NOAA SST zonal anomaly.
+ */
+export function classifyOceanCurrentColor(lat, u, v, sst, zonalSST) {
+  const spd = Math.hypot(u, v) || 1e-4;
+  // Poleward flow (+1) = warm current; equatorward flow (-1) = cold current
+  const poleward = (lat >= 0 ? v : -v) / spd;
+  const sstAnom = Number.isFinite(sst) ? (sst - zonalSST) / 2.8 : 0;
+
+  let warmScore = poleward * 0.72 + sstAnom * 0.55;
+  // Equatorial warm currents (except cold Eastern Pacific Peru/cold-tongue where SST < 24.5°C)
+  if (Math.abs(lat) < 15 && Number.isFinite(sst) && sst > 25.2) {
+    warmScore = Math.max(warmScore, 0.55);
+  }
+  // Antarctic Circumpolar Current (cold subpolar drift)
+  if (lat < -43 && Number.isFinite(sst) && sst < 10.5) {
+    warmScore = Math.min(warmScore, -0.65);
+  }
+
+  // Smooth blend between vivid cold blue (#22b8ff) -> neutral teal (#38d9c0) -> vivid warm coral-orange (#ff5d38)
+  const t = Math.max(0, Math.min(1, (warmScore + 0.75) / 1.5));
+  if (t >= 0.5) {
+    const f = (t - 0.5) * 2;
+    return [
+      0.24 + f * 0.76,
+      0.80 - f * 0.44,
+      0.72 - f * 0.54,
+    ];
+  } else {
+    const f = t * 2;
+    return [
+      0.08 + f * 0.16,
+      0.62 + f * 0.18,
+      1.00 - f * 0.28,
+    ];
+  }
+}
+
+class OceanCurrentLayer {
+  constructor(count, radius = 1.0055, trailLen = 10) {
+    this.count = count;
+    this.radius = radius;
+    this.trailLen = trailLen;
+
+    this.pLat = new Float32Array(count);
+    this.pLon = new Float32Array(count);
+    this.pAge = new Float32Array(count);
+    this.pMaxAge = new Float32Array(count);
+
+    const totalVerts = count * trailLen * 2;
+    this.positions = new Float32Array(totalVerts * 3);
+    this.colors = new Float32Array(totalVerts * 3);
+    this.history = new Float32Array(count * (trailLen + 1) * 3);
+
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
+
+    this.material = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+    });
+
+    this.mesh = new THREE.LineSegments(this.geometry, this.material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 3;
+
+    for (let i = 0; i < count; i++) {
+      this._respawn(i, null, true);
+    }
+  }
+
+  _respawn(i, snap = null, randomAge = false) {
+    let lat = 0, lon = 0;
+    // Try up to 16 attempts to spawn strictly on a verified ETOPO1 ocean pixel with valid current
+    for (let tries = 0; tries < 16; tries++) {
+      lat = -68 + Math.random() * 130; // -68S to +62N
+      lon = Math.random() * 360 - 180;
+      if (!snap) break;
+      if (!snap.isOcean(lat, lon)) continue;
+      const cur = snap.sampleCurrent(lat, lon);
+      if (Number.isFinite(cur.u) && Number.isFinite(cur.v) && Math.hypot(cur.u, cur.v) > 0.025) break;
+    }
+    this.pLat[i] = lat;
+    this.pLon[i] = lon;
+    this.pMaxAge[i] = 65 + Math.random() * 65;
+    this.pAge[i] = randomAge ? Math.random() * this.pMaxAge[i] : 0;
+
+    const v = latLonToVec3(lat, lon, this.radius);
+    const base = i * (this.trailLen + 1) * 3;
+    for (let k = 0; k <= this.trailLen; k++) {
+      this.history[base + k * 3] = v.x;
+      this.history[base + k * 3 + 1] = v.y;
+      this.history[base + k * 3 + 2] = v.z;
+    }
+  }
+
+  step(snap, dt, speedScale = 1.0) {
+    if (!snap || !snap.sampleCurrent) return;
+    const advectScale = 1.65 * speedScale * Math.min(dt, 0.05) * 60;
+    const stride = (this.trailLen + 1) * 3;
+    let vPtr = 0;
+
+    for (let i = 0; i < this.count; i++) {
+      this.pAge[i] += 1;
+      if (this.pAge[i] > this.pMaxAge[i]) {
+        this._respawn(i, snap, false);
+      }
+
+      const lat = this.pLat[i];
+      const lon = this.pLon[i];
+      const { u, v } = snap.sampleCurrent(lat, lon);
+      const spd = Number.isFinite(u) && Number.isFinite(v) ? Math.hypot(u, v) : NaN;
+
+      if (!Number.isFinite(spd) || spd < 0.02 || !snap.isOcean(lat, lon)) {
+        this._respawn(i, snap, false);
+        for (let k = 0; k < this.trailLen * 2; k++) {
+          this.colors[vPtr] = 0; this.colors[vPtr + 1] = 0; this.colors[vPtr + 2] = 0;
+          vPtr += 3;
+        }
+        continue;
+      }
+
+      const cosLat = Math.max(0.25, Math.cos((lat * Math.PI) / 180));
+      const effScale = advectScale * (0.55 + 0.45 * Math.min(1.6, spd / 0.25)) / Math.max(0.12, spd) * Math.min(0.42, spd);
+      let nLat = lat + (v / spd) * effScale;
+      let nLon = lon + ((u / spd) * effScale) / cosLat;
+
+      // Check BOTH midpoint and destination against high-res ETOPO1 ocean mask so NO trail ever crosses narrow islands/peninsulas!
+      const midLat = (lat + nLat) * 0.5;
+      const midLon = (lon + nLon) * 0.5;
+      const hitLand = nLat > 64 || nLat < -72 || !snap.isOcean(midLat, midLon) || !snap.isOcean(nLat, nLon);
+      const nxt = hitLand ? { u: NaN } : snap.sampleCurrent(nLat, nLon);
+
+      if (hitLand || !Number.isFinite(nxt.u)) {
+        this._respawn(i, snap, false);
+        for (let k = 0; k < this.trailLen * 2; k++) {
+          this.colors[vPtr] = 0; this.colors[vPtr + 1] = 0; this.colors[vPtr + 2] = 0;
+          vPtr += 3;
+        }
+        continue;
+      } else {
+        if (nLon > 180) nLon -= 360;
+        if (nLon < -180) nLon += 360;
+        this.pLat[i] = nLat;
+        this.pLon[i] = nLon;
+
+        const base = i * stride;
+        for (let k = this.trailLen; k > 0; k--) {
+          this.history[base + k * 3] = this.history[base + (k - 1) * 3];
+          this.history[base + k * 3 + 1] = this.history[base + (k - 1) * 3 + 1];
+          this.history[base + k * 3 + 2] = this.history[base + (k - 1) * 3 + 2];
+        }
+        const pos = latLonToVec3(nLat, nLon, this.radius);
+        this.history[base] = pos.x;
+        this.history[base + 1] = pos.y;
+        this.history[base + 2] = pos.z;
+      }
+
+      const sst = snap.sample('sst', lat, lon);
+      const zSST = snap.getZonalSST(lat);
+      const [cr, cg, cb] = classifyOceanCurrentColor(lat, u, v, sst, zSST);
+      const spdBoost = 0.45 + 0.55 * Math.min(1, spd / 0.28);
+      const ageFrac = this.pAge[i] / this.pMaxAge[i];
+      const lifeAlpha = (ageFrac < 0.14 ? ageFrac / 0.14 : ageFrac > 0.82 ? (1 - ageFrac) / 0.18 : 1.0) * spdBoost;
+
+      const base = i * stride;
+      for (let k = 0; k < this.trailLen; k++) {
+        const a0 = (1 - k / this.trailLen) * lifeAlpha;
+        const a1 = (1 - (k + 1) / this.trailLen) * lifeAlpha;
+        const p0 = base + k * 3;
+        const p1 = base + (k + 1) * 3;
+
+        this.positions[vPtr] = this.history[p0];
+        this.positions[vPtr + 1] = this.history[p0 + 1];
+        this.positions[vPtr + 2] = this.history[p0 + 2];
+        this.colors[vPtr] = cr * a0;
+        this.colors[vPtr + 1] = cg * a0;
+        this.colors[vPtr + 2] = cb * a0;
+        vPtr += 3;
+
+        this.positions[vPtr] = this.history[p1];
+        this.positions[vPtr + 1] = this.history[p1 + 1];
+        this.positions[vPtr + 2] = this.history[p1 + 2];
+        this.colors[vPtr] = cr * a1;
+        this.colors[vPtr + 1] = cg * a1;
+        this.colors[vPtr + 2] = cb * a1;
+        vPtr += 3;
+      }
+    }
+
+    this.geometry.attributes.position.needsUpdate = true;
+    this.geometry.attributes.color.needsUpdate = true;
+  }
+}
+
 export class Globe3D {
   constructor(canvas, labelsCanvas, dataEngine, onPickPoint) {
     this.canvas = canvas;
@@ -215,21 +414,26 @@ export class Globe3D {
     this.onPickPoint = onPickPoint;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.isTouchDevice = window.innerWidth <= 768 || (navigator.maxTouchPoints || 0) > 0;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2));
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-    this.camera.position.copy(latLonToVec3(20, 120, 3.15));
+    this.camera.position.copy(latLonToVec3(20, 120, this._fitDistForViewport(3.15)));
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.07;
+    this.controls.dampingFactor = 0.08;
     this.controls.enablePan = true;
     this.controls.screenSpacePanning = true;
     this.controls.panSpeed = 0.85;
     this.controls.minDistance = 1.48;
-    this.controls.maxDistance = 5.4;
-    this.controls.rotateSpeed = 0.65;
+    this.controls.maxDistance = 6.2;
+    this.controls.rotateSpeed = this.isTouchDevice ? 0.55 : 0.65;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
 
     // Camera fly-to animation targets
     this._flyTarget = null;
@@ -278,10 +482,19 @@ export class Globe3D {
   }
 
   _initEarthMesh() {
-    const landTex = new THREE.Texture(this.dataEngine.landTopoImg);
-    landTex.needsUpdate = true;
-    landTex.wrapS = THREE.RepeatWrapping;
-    landTex.wrapT = THREE.ClampToEdgeWrapping;
+    const makeGlobeTex = (img, isSRGB = false) => {
+      const tex = new THREE.Texture(img);
+      tex.needsUpdate = true;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      if (isSRGB && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+
+    const satTex = makeGlobeTex(this.dataEngine.satImg, false);
+    const reliefTex = makeGlobeTex(this.dataEngine.reliefMaskImg, false);
+    const normalTex = makeGlobeTex(this.dataEngine.normalImg, false);
 
     // Dynamic RGBA DataTexture (144 x 73) for surface thermal / SST / anomaly / precip
     this.surfaceDataBuf = new Uint8Array(NLON * NLAT * 4);
@@ -303,12 +516,15 @@ export class Globe3D {
     this.precipTex.flipY = true;
 
     this.earthUniforms = {
-      uLandTopo: { value: landTex },
+      uSatTex: { value: satTex },
+      uReliefTex: { value: reliefTex },
+      uNormalTex: { value: normalTex },
       uDataTex: { value: this.surfaceDataTex },
       uPrecipTex: { value: this.precipTex },
-      uDataOpacity: { value: 0.82 },
+      uDataOpacity: { value: 0.0 },
       uPrecipOpacity: { value: 0.0 },
-      uTerrainScale: { value: 0.022 },
+      uTerrainScale: { value: 0.025 },
+      uOceanMode: { value: 0.0 }, // 0 = water, 1 = bathymetry (drained), 2 = dark matte
       uAquaplanet: { value: 0.0 },
       uGlobeOpacity: { value: 1.0 },
       uSolarDir: { value: new THREE.Vector3(0.5, 0.35, 0.8).normalize() },
@@ -319,16 +535,27 @@ export class Globe3D {
       transparent: false,
       depthWrite: true,
       vertexShader: `
-        uniform sampler2D uLandTopo;
+        uniform sampler2D uReliefTex;
         uniform float uTerrainScale;
+        uniform float uOceanMode;
         uniform float uAquaplanet;
         varying vec2 vUv;
         varying vec3 vNormalW;
         varying vec3 vPosW;
         void main() {
           vUv = uv;
-          vec3 lt = texture2D(uLandTopo, uv).rgb;
-          float disp = lt.g * uTerrainScale * (1.0 - uAquaplanet);
+          vec3 rm = texture2D(uReliefTex, uv).rgb; // R=oceanMask, G=landElev, B=seafloorBathy
+          float isOcean = rm.r;
+          float landElev = rm.g;
+          float bathy = rm.b;
+
+          float landDisp = landElev * uTerrainScale * (1.0 - isOcean);
+          // In bathymetry (drained ocean) mode, indent trenches inward & lift mid-ocean ridges!
+          float seaDisp = (uOceanMode > 0.5 && uOceanMode < 1.5)
+            ? (bathy - 0.85) * uTerrainScale * 0.65 * isOcean
+            : 0.0;
+
+          float disp = (landDisp + seaDisp) * (1.0 - uAquaplanet);
           vec3 displaced = position + normal * disp;
           vec4 wp = modelMatrix * vec4(displaced, 1.0);
           vPosW = wp.xyz;
@@ -337,11 +564,15 @@ export class Globe3D {
         }
       `,
       fragmentShader: `
-        uniform sampler2D uLandTopo;
+        uniform sampler2D uSatTex;
+        uniform sampler2D uReliefTex;
+        uniform sampler2D uNormalTex;
         uniform sampler2D uDataTex;
         uniform sampler2D uPrecipTex;
         uniform float uDataOpacity;
         uniform float uPrecipOpacity;
+        uniform float uTerrainScale;
+        uniform float uOceanMode;
         uniform float uAquaplanet;
         uniform float uGlobeOpacity;
         uniform vec3 uSolarDir;
@@ -349,33 +580,61 @@ export class Globe3D {
         varying vec3 vNormalW;
         varying vec3 vPosW;
 
+        vec3 bathyPalette(float h) {
+          // True ETOPO1 nonlinear depth scale: 0 = trench (-8200m+), 0.35 = abyssal plain (-5000m),
+          // 0.62 = mid-ocean ridge (-2600m), 0.86 = continental slope (-800m), 0.98 = shelf (-100m)
+          vec3 cTrench = vec3(0.05, 0.08, 0.17);
+          vec3 cAbyss  = vec3(0.11, 0.22, 0.34);
+          vec3 cPlain  = vec3(0.18, 0.34, 0.44);
+          vec3 cRidge  = vec3(0.46, 0.50, 0.42);
+          vec3 cSlope  = vec3(0.68, 0.63, 0.49);
+          vec3 cShelf  = vec3(0.82, 0.75, 0.58);
+          vec3 c = mix(cTrench, cAbyss, smoothstep(0.02, 0.26, h));
+          c = mix(c, cPlain, smoothstep(0.26, 0.48, h));
+          c = mix(c, cRidge, smoothstep(0.48, 0.70, h));
+          c = mix(c, cSlope, smoothstep(0.70, 0.88, h));
+          c = mix(c, cShelf, smoothstep(0.88, 0.99, h));
+          return c;
+        }
+
         void main() {
-          vec3 lt = texture2D(uLandTopo, vUv).rgb;
-          float isLand = lt.r * (1.0 - uAquaplanet);
-          float elev = lt.g * (1.0 - uAquaplanet);
-          float coast = lt.b * (1.0 - uAquaplanet);
+          vec3 sat = texture2D(uSatTex, vUv).rgb;
+          vec3 rm  = texture2D(uReliefTex, vUv).rgb;
+          float isOcean = mix(rm.r, 1.0, uAquaplanet);
+          float isLand  = 1.0 - isOcean;
+          float landElev = rm.g * (1.0 - uAquaplanet);
+          float bathy = rm.b;
 
-          // Natural physical base colors
-          vec3 oceanCol = vec3(0.045, 0.125, 0.255);
-          vec3 lowLand = vec3(0.16, 0.29, 0.21);
-          vec3 midLand = vec3(0.36, 0.34, 0.24);
-          vec3 highLand = vec3(0.68, 0.67, 0.64);
-          vec3 landCol = mix(lowLand, midLand, smoothstep(0.05, 0.38, elev));
-          landCol = mix(landCol, highLand, smoothstep(0.45, 0.85, elev));
-          // Polar ice caps
-          float absLat = abs(vUv.y - 0.5) * 2.0;
-          landCol = mix(landCol, vec3(0.84, 0.89, 0.94), smoothstep(0.78, 0.93, absLat));
+          // Build spherical tangent frame for true 3D mountain & seafloor normal-map relief
+          vec3 N = normalize(vNormalW);
+          vec3 upRef = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 T = normalize(cross(upRef, N));
+          vec3 B = cross(N, T);
 
-          vec3 baseCol = mix(oceanCol, landCol, isLand);
+          vec3 nMap = texture2D(uNormalTex, vUv).rgb * 2.0 - 1.0;
+          float reliefBoost = (0.80 + uTerrainScale * 52.0) * (1.0 - uAquaplanet);
+          // Apply crisp relief on land, and vivid trench/ridge shading on seafloor in bathymetry mode
+          float seaRelief = (uOceanMode > 0.5 && uOceanMode < 1.5) ? 1.35 : (uOceanMode < 0.5 ? 0.22 : 0.0);
+          float nWeight = mix(reliefBoost, reliefBoost * seaRelief, isOcean);
+          vec3 perturbedN = normalize(N + (T * nMap.x + B * nMap.y) * nWeight * 0.95);
 
-          // Blend active climate data texture (alpha = 0 means masked, e.g. land in SST view)
+          // Select ocean visual style
+          vec3 waterCol = mix(vec3(0.03, 0.11, 0.24), sat * 1.18 + vec3(0.01, 0.04, 0.09), 0.75);
+          vec3 bathyCol = bathyPalette(bathy);
+          vec3 darkSea  = vec3(0.045, 0.075, 0.135);
+
+          vec3 oceanCol = uOceanMode < 0.5
+            ? waterCol
+            : (uOceanMode < 1.5 ? bathyCol : darkSea);
+
+          // Vibrant NASA satellite continents with subtle snow/elevation clarity
+          vec3 landCol = sat * 1.12 + vec3(0.02, 0.02, 0.015) * landElev;
+          vec3 baseCol = mix(landCol, oceanCol, isOcean);
+
+          // Blend climate data overlay (T2m / SST / Anomaly / Precip)
           vec4 dataSample = texture2D(uDataTex, vUv);
           float dataBlend = dataSample.a * uDataOpacity;
           vec3 col = mix(baseCol, dataSample.rgb, dataBlend);
-
-          // Subtle topographic shading & crisp coastline contrast
-          col += elev * 0.12 * isLand;
-          col = mix(col, vec3(0.95, 0.98, 1.0), coast * 0.26);
 
           // Optional precipitation rain-band glow overlay
           if (uPrecipOpacity > 0.01) {
@@ -383,32 +642,33 @@ export class Globe3D {
             col = mix(col, pr.rgb, pr.a * uPrecipOpacity);
           }
 
-          // Gentle directional studio + solar lighting so dark side remains legible for teaching
+          // Realistic directional sun + soft ambient + mountain/trench hillshade
           vec3 viewDir = normalize(cameraPosition - vPosW);
-          float ndl = dot(vNormalW, uSolarDir);
-          float shade = 0.72 + 0.34 * smoothstep(-0.35, 0.65, ndl);
-          // Subtle specular highlight on oceans
-          vec3 halfV = normalize(uSolarDir + viewDir);
-          float spec = pow(max(dot(vNormalW, halfV), 0.0), 32.0) * (1.0 - isLand) * 0.14;
+          vec3 keyLight = normalize(mix(uSolarDir, viewDir, 0.28));
+          float ndlBase = dot(N, uSolarDir);
+          float ndlRelief = dot(perturbedN, keyLight);
+          float macroShade = 0.70 + 0.36 * smoothstep(-0.4, 0.75, ndlBase);
+          float hillshade = 0.76 + 0.42 * clamp(ndlRelief, 0.0, 1.0);
+          // Slightly soften hillshade when thermal heatmap is opaque so colors stay true
+          float shade = macroShade * mix(hillshade, 1.0, dataBlend * 0.55);
 
-          // Fresnel atmospheric limb tint
-          float fres = pow(1.0 - max(dot(vNormalW, viewDir), 0.0), 3.0);
-          vec3 finalCol = col * shade + vec3(0.35, 0.55, 0.85) * spec + vec3(0.22, 0.56, 0.96) * fres * 0.32;
+          // Realistic solar specular glint on open water (disabled when ocean is drained or dark matte)
+          vec3 halfV = normalize(keyLight + viewDir);
+          float waterSpecMask = isOcean * (uOceanMode < 0.5 ? 1.0 : 0.0) * (1.0 - dataBlend * 0.65);
+          float spec = pow(max(dot(N, halfV), 0.0), 36.0) * waterSpecMask * 0.24;
 
-          // Glass-globe transparency: continents & rim remain crisp while far-side 3D cells shine through
-          float alpha = 1.0;
-          if (uGlobeOpacity < 0.99) {
-            float glassBase = mix(uGlobeOpacity * 0.72, uGlobeOpacity * 1.25, isLand);
-            alpha = clamp(glassBase + coast * 0.28 + fres * 0.42, 0.12, 0.88);
-            finalCol += vec3(0.18, 0.52, 0.95) * fres * 0.35;
-          }
+          // Subtle atmospheric blue Rayleigh limb glow
+          float fres = pow(1.0 - max(dot(N, viewDir), 0.0), 3.0);
+          vec3 finalCol = col * shade + vec3(0.45, 0.68, 0.96) * spec + vec3(0.22, 0.56, 0.96) * fres * 0.30;
 
-          gl_FragColor = vec4(finalCol, alpha);
+          gl_FragColor = vec4(finalCol, 1.0);
         }
       `,
     });
 
-    const geo = new THREE.SphereGeometry(1.0, 128, 72);
+    const wSeg = this.isTouchDevice ? 144 : 200;
+    const hSeg = this.isTouchDevice ? 72 : 108;
+    const geo = new THREE.SphereGeometry(1.0, wSeg, hSeg);
     this.earthMesh = new THREE.Mesh(geo, earthMat);
     this.globeGroup.add(this.earthMesh);
   }
@@ -543,36 +803,90 @@ export class Globe3D {
     this.coastMesh = new THREE.LineSegments(coastGeo, coastMat);
     this.globeGroup.add(this.coastMesh);
 
-    // Lat/Lon Graticule + Equator + Tropics (±23.5°) + Subtropical (±30°) + Polar (±60°)
+    // Lat/Lon Graticule + Equator + Tropics (±23.44°) + Polar Circles (±66.56°) + Full Pole-to-Pole Meridians
     this.gridGroup = new THREE.Group();
-    const addLatCircle = (lat, color, opacity, r = 1.003) => {
-      const pts = [];
-      for (let lon = -180; lon <= 180; lon += 3) {
-        pts.push(latLonToVec3(lat, lon, r));
+    this._gridStyleKey = '';
+    this.globeGroup.add(this.gridGroup);
+    this._rebuildGrid({ gridColor: '#94a3b8', gridBoldMode: false, gridDenseMode: false, gridOpacity: 0.36, terrainExaggeration: 0.55, aquaplanet: false });
+  }
+
+  _gridRadiusAt(lat, lon, terrainExag, aquaplanet) {
+    if (aquaplanet) return 1.004;
+    const elevM = this.dataEngine.sampleArray(this.dataEngine.elev, lat, lon);
+    const elevNorm = Number.isFinite(elevM) ? Math.max(0, Math.min(1, elevM / 5500)) : 0;
+    // Stay cleanly above both flat ocean and 3D displaced mountain ridges (Tibetan Plateau, Andes, etc.)
+    return 1.0045 + elevNorm * terrainExag * 0.052;
+  }
+
+  _rebuildGrid(state) {
+    const tExag = state.terrainExaggeration ?? 0.55;
+    const aqua = Boolean(state.aquaplanet);
+    const dense = Boolean(state.gridDenseMode);
+    const key = `${state.gridColor}|${state.gridBoldMode ? 1 : 0}|${dense ? 1 : 0}|${(state.gridOpacity ?? 0.36).toFixed(2)}|${tExag.toFixed(2)}|${aqua ? 1 : 0}`;
+    if (key === this._gridStyleKey) return;
+    this._gridStyleKey = key;
+
+    while (this.gridGroup.children.length > 0) {
+      const ch = this.gridGroup.children.pop();
+      ch.geometry?.dispose();
+      ch.material?.dispose();
+    }
+
+    const baseCol = new THREE.Color(state.gridColor || '#94a3b8');
+    const bold = Boolean(state.gridBoldMode);
+    const op = Math.max(0.08, Math.min(1.0, state.gridOpacity ?? 0.36));
+
+    const addCurveLine = (pts, color, opacity, thickR = 0.0032, closed = false) => {
+      if (bold) {
+        const curve = new THREE.CatmullRomCurve3(pts, closed);
+        const geo = new THREE.TubeGeometry(curve, closed ? 120 : 64, thickR, 5, closed);
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: Math.min(1, opacity * 1.25) });
+        this.gridGroup.add(new THREE.Mesh(geo, mat));
+      } else {
+        const g = new THREE.BufferGeometry().setFromPoints(pts);
+        const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+        this.gridGroup.add(new THREE.Line(g, m));
       }
-      const g = new THREE.BufferGeometry().setFromPoints(pts);
-      const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
-      this.gridGroup.add(new THREE.Line(g, m));
     };
 
-    addLatCircle(0, 0x38bdf8, 0.55);       // Equator
-    addLatCircle(23.44, 0xfbbf24, 0.35);   // Tropic of Cancer
-    addLatCircle(-23.44, 0xfbbf24, 0.35);  // Tropic of Capricorn
-    addLatCircle(30, 0x94a3b8, 0.25);
-    addLatCircle(-30, 0x94a3b8, 0.25);
-    addLatCircle(60, 0x94a3b8, 0.25);
-    addLatCircle(-60, 0x94a3b8, 0.25);
-
-    for (let lon = -180; lon < 180; lon += 30) {
+    const addLatCircle = (lat, color, opacity, thickR) => {
       const pts = [];
-      for (let lat = -85; lat <= 85; lat += 5) {
-        pts.push(latLonToVec3(lat, lon, 1.0025));
+      const step = bold ? 4 : 2.5;
+      const maxLon = bold ? 180 - step : 180;
+      for (let lon = -180; lon <= maxLon; lon += step) {
+        const r = this._gridRadiusAt(lat, lon, tExag, aqua);
+        pts.push(latLonToVec3(lat, lon, r));
       }
-      const g = new THREE.BufferGeometry().setFromPoints(pts);
-      const m = new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.16 });
-      this.gridGroup.add(new THREE.Line(g, m));
+      addCurveLine(pts, color, opacity, thickR, bold);
+    };
+
+    // Key climatic parallels: Equator (0°), Tropics (±23.44°), Polar Circles (±66.56°)
+    addLatCircle(0, 0x38bdf8, Math.min(1, op * 1.9 + 0.18), 0.0044);
+    addLatCircle(23.44, 0xfbbf24, Math.min(1, op * 1.4 + 0.10), 0.0030);
+    addLatCircle(-23.44, 0xfbbf24, Math.min(1, op * 1.4 + 0.10), 0.0030);
+    addLatCircle(66.56, 0x67e8f9, Math.min(1, op * 1.3 + 0.08), 0.0028);
+    addLatCircle(-66.56, 0x67e8f9, Math.min(1, op * 1.3 + 0.08), 0.0028);
+
+    // Regular latitude parallels (30°/60° always; plus 15°/45°/75° in dense mode)
+    const regLats = dense ? [-75, -60, -45, -30, -15, 15, 30, 45, 60, 75] : [-60, -30, 30, 60];
+    for (const lat of regLats) {
+      const isMajor = Math.abs(lat) % 30 === 0;
+      addLatCircle(lat, baseCol, Math.min(1, op * (isMajor ? 1.05 : 0.65)), isMajor ? 0.0028 : 0.0019);
     }
-    this.globeGroup.add(this.gridGroup);
+
+    // Full pole-to-pole meridians (-90° to +90°) every 30° (or 15° in dense mode)
+    const lonStep = dense ? 15 : 30;
+    for (let lon = -180; lon < 180; lon += lonStep) {
+      const pts = [];
+      for (let lat = -90; lat <= 90; lat += 3) {
+        const r = this._gridRadiusAt(lat, lon, tExag, aqua);
+        pts.push(latLonToVec3(lat, lon, r));
+      }
+      const isPrime = lon === 0 || lon === -180;
+      const isMajor = lon % 30 === 0;
+      const alpha = Math.min(1, op * (isPrime ? 1.25 : isMajor ? 0.85 : 0.55));
+      addCurveLine(pts, baseCol, alpha, isPrime ? 0.0032 : isMajor ? 0.0023 : 0.0016, false);
+    }
   }
 
   _initSubsolarRing() {
@@ -586,16 +900,37 @@ export class Globe3D {
     this.globeGroup.add(this.subsolarRing);
   }
 
+  _fitDistForViewport(baseDist) {
+    const parent = this.canvas.parentElement;
+    const w = parent ? parent.clientWidth : window.innerWidth;
+    const h = parent ? parent.clientHeight : window.innerHeight;
+    const aspect = w / Math.max(1, h);
+    // On narrow portrait screens, gently pull camera back so the 3D globe + three-cell arches fit cleanly
+    if (aspect < 0.88) {
+      const scale = Math.min(1.52, 0.94 / Math.max(0.45, aspect));
+      return baseDist * scale;
+    }
+    return baseDist;
+  }
+
   _initWindLayers() {
-    this.primaryWind = new WindStreamLayer(2400, 1.010, 7, null);
+    const primaryCount = this.isTouchDevice ? 1400 : 2400;
+    const upperCount = this.isTouchDevice ? 900 : 1500;
+    this.primaryWind = new WindStreamLayer(primaryCount, 1.010, 7, null);
     this.primaryWind.mesh.renderOrder = 4;
     this.globeGroup.add(this.primaryWind.mesh);
 
     // Secondary wind layer used for 3D Dual-Layer Mode (250 hPa Jet Stream aloft in bright magenta-gold)
-    this.upperWind = new WindStreamLayer(1500, 1.068, 8, '#f472b6');
+    this.upperWind = new WindStreamLayer(upperCount, 1.068, 8, '#f472b6');
     this.upperWind.mesh.renderOrder = 4;
     this.upperWind.mesh.visible = false;
     this.globeGroup.add(this.upperWind.mesh);
+
+    // Real NOAA GODAS Surface Ocean Currents Layer (warm red-orange / cold sapphire-cyan)
+    const oceanCount = this.isTouchDevice ? 1050 : 1850;
+    this.oceanCurrents = new OceanCurrentLayer(oceanCount, 1.0055, 10);
+    this.oceanCurrents.mesh.visible = false;
+    this.globeGroup.add(this.oceanCurrents.mesh);
   }
 
   _initProbePin() {
@@ -636,7 +971,8 @@ export class Globe3D {
       if (!this._pointerDownPos || e.button !== 0) return;
       const dist = Math.hypot(e.clientX - this._pointerDownPos.x, e.clientY - this._pointerDownPos.y);
       this._pointerDownPos = null;
-      if (dist > 6) return; // drag, not click
+      const tapThreshold = e.pointerType === 'touch' ? 12 : 6;
+      if (dist > tapThreshold) return; // drag, not tap/click
 
       const rect = this.canvas.getBoundingClientRect();
       const ndc = new THREE.Vector2(
@@ -657,8 +993,9 @@ export class Globe3D {
     const p = typeof presetKeyOrObj === 'string' ? CAMERA_PRESETS[presetKeyOrObj] : presetKeyOrObj;
     if (!p) return;
     const look = p.target ? new THREE.Vector3(p.target[0], p.target[1], p.target[2]) : new THREE.Vector3(0, 0, 0);
+    const dist = this._fitDistForViewport(p.dist || 2.85);
     this._flyLookAt = look;
-    this._flyTarget = latLonToVec3(p.lat, p.lon, p.dist || 2.85).add(look);
+    this._flyTarget = latLonToVec3(p.lat, p.lon, dist).add(look);
   }
 
   recenter() {
@@ -666,6 +1003,29 @@ export class Globe3D {
     const offset = this.camera.position.clone().sub(this.controls.target);
     this._flyLookAt = new THREE.Vector3(0, 0, 0);
     this._flyTarget = offset;
+  }
+
+  getCameraView() {
+    return {
+      pos: [
+        Number(this.camera.position.x.toFixed(4)),
+        Number(this.camera.position.y.toFixed(4)),
+        Number(this.camera.position.z.toFixed(4)),
+      ],
+      target: [
+        Number(this.controls.target.x.toFixed(4)),
+        Number(this.controls.target.y.toFixed(4)),
+        Number(this.controls.target.z.toFixed(4)),
+      ],
+    };
+  }
+
+  setCameraView(view) {
+    if (!view || !Array.isArray(view.pos) || view.pos.length !== 3) return;
+    this._flyTarget = new THREE.Vector3(view.pos[0], view.pos[1], view.pos[2]);
+    this._flyLookAt = Array.isArray(view.target) && view.target.length === 3
+      ? new THREE.Vector3(view.target[0], view.target[1], view.target[2])
+      : new THREE.Vector3(0, 0, 0);
   }
 
   syncData(snap, state) {
@@ -743,8 +1103,9 @@ export class Globe3D {
       this.cloudDataTex.needsUpdate = true;
     }
 
-    // 4. Terrain, Aquaplanet, Grid, Coastlines, Subsolar Ring
-    this.earthUniforms.uTerrainScale.value = state.terrainExaggeration * 0.045;
+    // 4. Terrain, Ocean Mode, Aquaplanet, Grid, Coastlines, Subsolar Ring
+    this.earthUniforms.uTerrainScale.value = state.terrainExaggeration * 0.048;
+    this.earthUniforms.uOceanMode.value = state.oceanMode === 'bathymetry' ? 1.0 : state.oceanMode === 'dark' ? 2.0 : 0.0;
     this.earthUniforms.uAquaplanet.value = state.aquaplanet ? 1.0 : 0.0;
     this.earthUniforms.uGlobeOpacity.value = 1.0;
     if (this.earthMesh.material.transparent) {
@@ -759,6 +1120,9 @@ export class Globe3D {
     this.coastMesh.material.depthWrite = true;
     this.coastMesh.renderOrder = 0;
     this.gridGroup.visible = state.showGridLines;
+    if (state.showGridLines) {
+      this._rebuildGrid(state);
+    }
 
     this.subsolarRing.visible = state.showSubsolar;
     const decl = snap.solarDeclination;
@@ -785,6 +1149,7 @@ export class Globe3D {
       this.primaryWind.radius = lvCfg.radius;
     }
     this.upperWind.mesh.visible = state.showWind && state.showDualWind;
+    this.oceanCurrents.mesh.visible = Boolean(state.showOceanCurrents);
 
     // 6. Probe pin
     if (state.probePoint) {
@@ -844,17 +1209,23 @@ export class Globe3D {
     this.cloudUniforms.uTime.value = elapsed;
 
     // Step wind particle layers
+    const flowSpd = (state.windSpeedScale || 1.0) * (state.simSpeedMult || 1.0);
     if (state.showWind && snap) {
       const primaryLevel = state.showDualWind ? 1000 : state.windLevel;
       this.primaryWind.radius = state.showDualWind ? WIND_LEVELS[1000].radius : WIND_LEVELS[state.windLevel].radius;
-      this.primaryWind.step(snap, primaryLevel, dt, state.windSpeedScale);
+      this.primaryWind.step(snap, primaryLevel, dt, flowSpd);
       if (state.showDualWind) {
-        this.upperWind.step(snap, 250, dt, state.windSpeedScale);
+        this.upperWind.step(snap, 250, dt, flowSpd);
       }
     }
 
+    // Step ocean current particles
+    if (state.showOceanCurrents && snap) {
+      this.oceanCurrents.step(snap, dt, flowSpd);
+    }
+
     // Animate 3D three-cell flow arrows
-    this.overlays.animate(dt, elapsed);
+    this.overlays.animate(dt * (state.simSpeedMult || 1.0), elapsed * (state.simSpeedMult || 1.0));
 
     this.renderer.render(this.scene, this.camera);
 

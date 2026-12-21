@@ -18,6 +18,16 @@ export class ClimateDataEngine {
     this.crossSections = null;
     this.coastlines = null;
     this.landTopoImg = null;
+    this.satImg = null;
+    this.reliefMaskImg = null;
+    this.normalImg = null;
+    this.oceanMeta = null;
+    this.oceanMonthly = null; // { u: [Float32Array x 12], v: [Float32Array x 12] }
+    this.ensoMeta = null;
+    this.ensoCases = {};      // { el_nino: { meta, fields }, la_nina: { meta, fields } }
+    this.oceanMaskW = 720;
+    this.oceanMaskH = 360;
+    this.oceanMask = null; // Uint8Array(720*360): 1 = true ocean (from lossless ETOPO1), 0 = land
 
     this._cacheKey = '';
     this._cachedSnap = null;
@@ -27,26 +37,40 @@ export class ClimateDataEngine {
     const step = (pct, msg) => onProgress && onProgress(pct, msg);
     step(10, '讀取真實氣候中繼資料與海岸線...');
 
-    const [metaRes, coastRes, crossRes] = await Promise.all([
+    const [metaRes, coastRes, crossRes, oceanMetaRes, ensoMetaRes] = await Promise.all([
       fetch('./data/climate_meta.json'),
       fetch('./data/coastlines.json'),
       fetch('./data/cross_sections.json'),
+      fetch('./data/ocean_currents_meta.json'),
+      fetch('./data/enso_meta.json'),
     ]);
     this.meta = await metaRes.json();
     this.coastlines = await coastRes.json();
     this.crossSections = await crossRes.json();
+    this.oceanMeta = await oceanMetaRes.json();
+    this.ensoMeta = await ensoMetaRes.json();
 
-    step(40, '載入 1991–2020 全球月平均再分析數據 (3.9 MB)...');
-    const [monthlyBuf, casesBuf, img] = await Promise.all([
+    step(40, '載入 1991–2020 全球再分析、洋流、ENSO 與 NASA 2K 衛星貼圖...');
+    const [monthlyBuf, casesBuf, oceanBuf, ensoBuf, satImg, reliefMaskImg, normalImg] = await Promise.all([
       fetch('./data/climate_monthly.bin').then((r) => r.arrayBuffer()),
       fetch('./data/synoptic_cases.bin').then((r) => r.arrayBuffer()),
-      this._loadImage('./data/earth_land_topo.png'),
+      fetch('./data/ocean_currents.bin').then((r) => r.arrayBuffer()),
+      fetch('./data/enso_cases.bin').then((r) => r.arrayBuffer()),
+      this._loadImage('./data/earth_satellite.jpg'),
+      this._loadImage('./data/earth_relief_mask.png'),
+      this._loadImage('./data/earth_normal.jpg'),
     ]);
-    this.landTopoImg = img;
+    this.satImg = satImg;
+    this.reliefMaskImg = reliefMaskImg;
+    this.normalImg = normalImg;
+    this.landTopoImg = reliefMaskImg;
 
-    step(78, '解碼多層風場、溫壓場與東亞典型個案...');
+    step(78, '解碼多層風場、溫壓場、表層洋流、ENSO 與海陸遮罩...');
     this._decodeMonthly(new Int16Array(monthlyBuf));
     this._decodeCases(new Int16Array(casesBuf));
+    this._decodeOceanCurrents(new Int16Array(oceanBuf));
+    this._decodeEnso(new Int16Array(ensoBuf));
+    this._buildHighResOceanMask(reliefMaskImg);
 
     step(100, '就緒');
     return this;
@@ -101,13 +125,75 @@ export class ClimateDataEngine {
     }
   }
 
+  _decodeOceanCurrents(i16) {
+    const { nLat, nLon, scale, missingInt16 } = this.oceanMeta;
+    const nGrid = nLat * nLon;
+    this.oceanMonthly = { u: new Array(12), v: new Array(12) };
+    let ptr = 0;
+    for (let m = 0; m < 12; m++) {
+      for (const key of ['u', 'v']) {
+        const out = new Float32Array(nGrid);
+        for (let k = 0; k < nGrid; k++) {
+          const q = i16[ptr + k];
+          out[k] = q === missingInt16 ? NaN : q * scale;
+        }
+        this.oceanMonthly[key][m] = out;
+        ptr += nGrid;
+      }
+    }
+  }
+
+  _decodeEnso(i16) {
+    if (!this.ensoMeta) return;
+    const fdefs = this.ensoMeta.fields;
+    let ptr = 0;
+    for (const ev of this.ensoMeta.events) {
+      const fields = {};
+      for (const fd of fdefs) {
+        fields[fd.name] = this._decodeField(i16, ptr, fd.offset, fd.scale);
+        ptr += NGRID;
+      }
+      this.ensoCases[ev.id] = { meta: ev, fields };
+    }
+  }
+
+  /**
+   * Build a 0.5° (720x360) high-precision land/ocean collision mask directly from
+   * lossless ETOPO1 earth_relief_mask.png (R channel > 180 = strict open ocean).
+   */
+  _buildHighResOceanMask(img) {
+    const w = this.oceanMaskW;
+    const h = this.oceanMaskH;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    const mask = new Uint8Array(w * h);
+    for (let k = 0; k < w * h; k++) {
+      // Require R > 190 so shoreline coastal pixels count conservatively as land (prevents crossing peninsulas/islands)
+      mask[k] = data[k * 4] > 190 ? 1 : 0;
+    }
+    this.oceanMask = mask;
+  }
+
+  isOceanPoint(lat, lon) {
+    if (!this.oceanMask || lat > 89.5 || lat < -89.5) return false;
+    let lon180 = ((lon + 180) % 360 + 360) % 360 - 180;
+    const x = Math.min(this.oceanMaskW - 1, Math.max(0, Math.floor(((lon180 + 180) / 360) * this.oceanMaskW)));
+    const y = Math.min(this.oceanMaskH - 1, Math.max(0, Math.floor(((90 - lat) / 180) * this.oceanMaskH)));
+    return this.oceanMask[y * this.oceanMaskW + x] === 1;
+  }
+
   /**
    * Build a snapshot of all 2D atmospheric fields for given parameters.
    * Supports continuous month interpolation, synoptic cases, aquaplanet (zonal mean),
    * and non-rotating Earth (1-cell thermally direct circulation).
    */
-  getSnapshot({ dataMode = 'monthly', monthFloat = 6, activeCaseId = null, earthRotation = true, aquaplanet = false }) {
-    const mKey = dataMode === 'case' && activeCaseId ? `case:${activeCaseId}` : `m:${monthFloat.toFixed(2)}`;
+  getSnapshot({ dataMode = 'monthly', monthFloat = 6, activeCaseId = null, ensoMode = 'off', earthRotation = true, aquaplanet = false }) {
+    const ensoKey = ensoMode && ensoMode !== 'off' ? `enso:${ensoMode}` : '';
+    const mKey = ensoKey || (dataMode === 'case' && activeCaseId ? `case:${activeCaseId}` : `m:${monthFloat.toFixed(2)}`);
     const key = `${mKey}|rot:${earthRotation ? 1 : 0}|aqua:${aquaplanet ? 1 : 0}`;
     if (key === this._cacheKey && this._cachedSnap) {
       return this._cachedSnap;
@@ -117,7 +203,20 @@ export class ClimateDataEngine {
     let decl = 0;
     let activeCaseMeta = null;
 
-    if (dataMode === 'case' && activeCaseId && this.cases[activeCaseId]) {
+    if ((ensoMode === 'el_nino' || ensoMode === 'la_nina') && this.ensoCases[ensoMode]) {
+      const ev = this.ensoCases[ensoMode];
+      activeCaseMeta = ev.meta;
+      decl = getSolarDeclination(11); // December peak ENSO!
+      for (const [k, arr] of Object.entries(ev.fields)) {
+        raw[k] = arr;
+      }
+    } else if (ensoMode === 'normal') {
+      // December 1991-2020 climatology baseline for direct apples-to-apples ENSO comparison!
+      decl = getSolarDeclination(11);
+      for (const fd of this.meta.fields) {
+        raw[fd.name] = this.monthly[fd.name][11];
+      }
+    } else if (dataMode === 'case' && activeCaseId && this.cases[activeCaseId]) {
       const c = this.cases[activeCaseId];
       activeCaseMeta = c.meta;
       decl = getSolarDeclination(c.meta.monthHint);
@@ -258,6 +357,73 @@ export class ClimateDataEngine {
       };
     }
 
+    // Compute zonal mean SST for warm/cold ocean current thermal classification
+    const zonalSST = new Float32Array(NLAT);
+    const sstArr = raw.sst;
+    for (let j = 0; j < NLAT; j++) {
+      let s = 0, c = 0;
+      const row = j * NLON;
+      for (let i = 0; i < NLON; i++) {
+        const v = sstArr[row + i];
+        if (!Number.isNaN(v)) { s += v; c++; }
+      }
+      zonalSST[j] = c > 0 ? s / c : 15;
+    }
+
+    // Interpolate monthly surface ocean currents (2°x2° grid)
+    const oceanMonth = dataMode === 'case' && activeCaseMeta ? activeCaseMeta.monthHint : monthFloat;
+    const omf = ((oceanMonth % 12) + 12) % 12;
+    const om0 = Math.floor(omf) % 12;
+    const om1 = (om0 + 1) % 12;
+    const ofrac = omf - Math.floor(omf);
+    const oMeta = this.oceanMeta;
+    const oNLat = oMeta.nLat;
+    const oNLon = oMeta.nLon;
+    const oNGrid = oNLat * oNLon;
+
+    let oceanU, oceanV;
+    if (ofrac < 0.005) {
+      oceanU = this.oceanMonthly.u[om0];
+      oceanV = this.oceanMonthly.v[om0];
+    } else {
+      oceanU = new Float32Array(oNGrid);
+      oceanV = new Float32Array(oNGrid);
+      const u0 = this.oceanMonthly.u[om0], u1 = this.oceanMonthly.u[om1];
+      const v0 = this.oceanMonthly.v[om0], v1 = this.oceanMonthly.v[om1];
+      const f0 = 1 - ofrac;
+      for (let k = 0; k < oNGrid; k++) {
+        const a = u0[k], b = u1[k];
+        oceanU[k] = Number.isNaN(a) || Number.isNaN(b) ? (Number.isNaN(a) ? b : a) : a * f0 + b * ofrac;
+        const c = v0[k], d = v1[k];
+        oceanV[k] = Number.isNaN(c) || Number.isNaN(d) ? (Number.isNaN(c) ? d : c) : c * f0 + d * ofrac;
+      }
+    }
+
+    const sampleOceanArr = (arr, lat, lon) => {
+      if (lat > 65 || lat < -74) return NaN;
+      const lon360 = ((lon % 360) + 360) % 360;
+      const fj = (90 - lat) / 2.0;
+      const j0 = Math.max(0, Math.min(oNLat - 1, Math.floor(fj)));
+      const j1 = Math.min(oNLat - 1, j0 + 1);
+      const fy = fj - j0;
+      const fi = lon360 / 2.0;
+      const i0 = Math.floor(fi) % oNLon;
+      const i1 = (i0 + 1) % oNLon;
+      const fx = fi - Math.floor(fi);
+      const v00 = arr[j0 * oNLon + i0];
+      const v10 = arr[j0 * oNLon + i1];
+      const v01 = arr[j1 * oNLon + i0];
+      const v11 = arr[j1 * oNLon + i1];
+      if (Number.isNaN(v00) || Number.isNaN(v10) || Number.isNaN(v01) || Number.isNaN(v11)) {
+        let s = 0, w = 0;
+        for (const [val, wt] of [[v00, (1 - fx) * (1 - fy)], [v10, fx * (1 - fy)], [v01, (1 - fx) * fy], [v11, fx * fy]]) {
+          if (!Number.isNaN(val)) { s += val * wt; w += wt; }
+        }
+        return w > 0.45 ? s / w : NaN;
+      }
+      return v00 * (1 - fx) * (1 - fy) + v10 * fx * (1 - fy) + v01 * (1 - fx) * fy + v11 * fx * fy;
+    };
+
     const snap = {
       nLat: NLAT,
       nLon: NLON,
@@ -266,7 +432,27 @@ export class ClimateDataEngine {
       earthRotation,
       aquaplanet,
       fields,
+      zonalSST,
+      namedCurrents: oMeta.namedCurrents || [],
       sample: (fieldName, lat, lon) => this.sampleArray(fields[fieldName], lat, lon),
+      isOcean: (lat, lon) => aquaplanet || this.isOceanPoint(lat, lon),
+      sampleCurrent: (lat, lon) => {
+        if (aquaplanet) {
+          // Pure zonal wind-driven drift on aquaplanet
+          const uW = this.sampleArray(fields.u1000, lat, lon);
+          return { u: Number.isFinite(uW) ? uW * 0.032 : 0, v: 0 };
+        }
+        if (!this.isOceanPoint(lat, lon)) {
+          return { u: NaN, v: NaN };
+        }
+        const u = sampleOceanArr(oceanU, lat, lon);
+        const v = sampleOceanArr(oceanV, lat, lon);
+        return { u, v };
+      },
+      getZonalSST: (lat) => {
+        const j = Math.max(0, Math.min(NLAT - 1, Math.round((90 - lat) / 2.5)));
+        return zonalSST[j];
+      },
     };
 
     this._cacheKey = key;

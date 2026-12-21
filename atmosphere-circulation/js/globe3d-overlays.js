@@ -8,6 +8,8 @@
  */
 import * as THREE from '../vendor/three.module.min.js';
 import { extractContours, detectPressureCenters, detectTroughsAndRidges } from './contour.js';
+import { Cyclone3DModel } from './cyclone-fronts.js';
+import { Walker3DModel } from './enso-walker.js';
 
 function latLonToVec3(lat, lon, r = 1.0) {
   const theta = ((90 - lat) * Math.PI) / 180;
@@ -31,6 +33,96 @@ function disposeGroup(group) {
   }
 }
 
+/**
+ * Build seasonal East Asia / Taiwan secondary ocean currents paths
+ * (China Coastal Current, South China Sea Warm Current, Kuroshio Main & Branch, Tsushima, Oyashio).
+ */
+export function getEastAsiaSecondaryCurrents(solarDeclination) {
+  const isWinter = solarDeclination < -4;
+  const isSummer = solarDeclination > 4;
+
+  const list = [
+    // Year-round Kuroshio Main Stream (east of Taiwan -> Ryukyu -> south of Japan)
+    {
+      name: '黑潮主流（暖）',
+      type: 'warm',
+      radiusScale: 1.15,
+      coords: [[18.5, 123.2], [21.3, 122.3], [24.2, 122.4], [26.8, 125.2], [30.0, 129.8], [33.4, 136.5]],
+      labelIdx: 2,
+    },
+    // Year-round Tsushima Warm Current (into Sea of Japan)
+    {
+      name: '對馬暖流（暖）',
+      type: 'warm',
+      radiusScale: 0.85,
+      coords: [[29.2, 127.6], [32.3, 128.5], [35.1, 129.8], [38.2, 133.2], [40.8, 137.5]],
+      labelIdx: 2,
+    },
+  ];
+
+  if (isWinter) {
+    // Strong cold China Coastal Current pushed south through Taiwan Strait by NE Monsoon
+    list.push({
+      name: '↙ 中國大陸沿岸流（冷）',
+      type: 'cold',
+      radiusScale: 1.05,
+      coords: [[32.4, 122.6], [29.2, 122.2], [26.4, 120.6], [24.2, 119.3], [22.2, 117.0]],
+      labelIdx: 2,
+    });
+    // Winter Kuroshio Branch entering SW Taiwan (meets China Coastal Current near Penghu/Yunlin!)
+    list.push({
+      name: '黑潮支流（暖）',
+      type: 'warm',
+      radiusScale: 0.78,
+      coords: [[20.4, 121.3], [21.6, 120.3], [22.9, 119.8]],
+      labelIdx: 1,
+    });
+    // Strong winter Oyashio pushing south off Hokkaido/Tohoku
+    list.push({
+      name: '↙ 親潮南伸（冷）',
+      type: 'cold',
+      radiusScale: 0.95,
+      coords: [[46.0, 151.8], [42.6, 146.2], [38.4, 142.8]],
+      labelIdx: 1,
+    });
+  } else if (isSummer) {
+    // Strong warm South China Sea / Kuroshio Branch Current pushed north through Taiwan Strait by SW Monsoon
+    list.push({
+      name: '↗ 南海海流／黑潮支流（暖）',
+      type: 'warm',
+      radiusScale: 1.05,
+      coords: [[18.8, 115.2], [21.4, 117.8], [23.6, 119.5], [25.8, 121.0], [28.8, 123.4]],
+      labelIdx: 2,
+    });
+    // Milder northern Oyashio in summer
+    list.push({
+      name: '親潮（冷）',
+      type: 'cold',
+      radiusScale: 0.75,
+      coords: [[46.2, 152.2], [43.2, 147.2], [40.8, 144.2]],
+      labelIdx: 1,
+    });
+  } else {
+    // Spring / Autumn monsoon transition in Taiwan Strait
+    list.push({
+      name: '中國沿岸流（弱冷）',
+      type: 'cold',
+      radiusScale: 0.75,
+      coords: [[31.8, 122.5], [28.8, 122.0], [26.2, 120.7]],
+      labelIdx: 1,
+    });
+    list.push({
+      name: '黑潮支流（暖・轉換期）',
+      type: 'warm',
+      radiusScale: 0.8,
+      coords: [[20.5, 120.8], [22.4, 119.9], [24.2, 119.8]],
+      labelIdx: 1,
+    });
+  }
+
+  return list;
+}
+
 export class GlobeOverlays {
   constructor(globeGroup, labelsCanvas) {
     this.globeGroup = globeGroup;
@@ -41,12 +133,18 @@ export class GlobeOverlays {
     this.shellsGroup = new THREE.Group();
     this.verticalGroup = new THREE.Group();
     this.monsoonGroup = new THREE.Group();
+    this.secondaryCurrentsGroup = new THREE.Group();
     this.synopticGroup = new THREE.Group();
 
-    globeGroup.add(this.cellsGroup, this.shellsGroup, this.verticalGroup, this.monsoonGroup, this.synopticGroup);
+    globeGroup.add(this.cellsGroup, this.shellsGroup, this.verticalGroup, this.monsoonGroup, this.secondaryCurrentsGroup, this.synopticGroup);
 
-    // Animated arrowheads moving along each 3D cell loop
+    // Phase D1 & D2 Dedicated 3D Models
+    this.cyclone3d = new Cyclone3DModel(globeGroup);
+    this.walker3d = new Walker3DModel(globeGroup);
+
+    // Animated arrowheads moving along each 3D cell loop & secondary current ribbon
     this._cellAnimItems = []; // { curve, mesh, phase, speed }
+    this._secCurAnimItems = []; // { curve, mesh, phase, speed }
     // Shared time uniform for 360° translucent three-cell shell flow animation
     this._shellUniforms = { uTime: { value: 0.0 } };
     // Projected 2D screen labels list
@@ -54,13 +152,21 @@ export class GlobeOverlays {
   }
 
   getActiveMeridians(state) {
+    const wrapLon = (deg) => {
+      let l = ((deg + 180) % 360 + 360) % 360 - 180;
+      return l === -180 ? 180 : l;
+    };
     switch (state.cellMeridianMode) {
+      case 'pacWest':  return [150];
       case 'eastAsia': return [120];
       case 'pacific':  return [180];
       case 'atlantic': return [-30];
-      case 'quad':     return [120, -150, -60, 30];
+      case 'quad': {
+        const b = Number.isFinite(state.quadBaseLon) ? state.quadBaseLon : 150;
+        return [wrapLon(b), wrapLon(b + 90), wrapLon(b + 180), wrapLon(b + 270)];
+      }
       case 'custom':   return [state.cellCustomLon];
-      default:         return [120];
+      default:         return [150];
     }
   }
 
@@ -69,7 +175,99 @@ export class GlobeOverlays {
     this._rebuildThreeCells(snap, state);
     this._rebuildVerticalColumns(snap, state);
     this._rebuildMonsoonOverlay(snap, state);
+    this._rebuildOceanCurrentLabels(snap, state);
+    this._rebuildSecondaryCurrents(snap, state);
     this._rebuildSynopticOverlay(snap, state);
+
+    // Phase D1 & D2 3D overlays & labels
+    this.cyclone3d.sync(state.showCyclone3D, state.cycloneStage);
+    this.walker3d.sync(state.ensoMode);
+    for (const lb of this.cyclone3d.getLabels()) this._labels.push(lb);
+    for (const lb of this.walker3d.getLabels()) this._labels.push(lb);
+  }
+
+  _rebuildSecondaryCurrents(snap, state) {
+    disposeGroup(this.secondaryCurrentsGroup);
+    this._secCurAnimItems = [];
+    if (!state.showSecondaryCurrents || state.aquaplanet) return;
+
+    const currents = getEastAsiaSecondaryCurrents(snap.solarDeclination);
+    const coneGeo = new THREE.ConeGeometry(0.011, 0.030, 8);
+    coneGeo.rotateX(Math.PI / 2);
+
+    for (const cur of currents) {
+      const pts = cur.coords.map(([lat, lon]) => latLonToVec3(lat, lon, 1.012));
+      const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+      const isWarm = cur.type === 'warm';
+      const colorHex = isWarm ? 0xff6b3d : 0x22c3ff;
+
+      const tube = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 36, 0.0046 * (cur.radiusScale || 1), 6, false),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 })
+      );
+      tube.renderOrder = 3;
+      this.secondaryCurrentsGroup.add(tube);
+
+      // Fixed arrowhead at end of ribbon
+      const endPt = curve.getPoint(1);
+      const endTan = curve.getTangent(1);
+      const tip = new THREE.Mesh(
+        new THREE.ConeGeometry(0.0125 * (cur.radiusScale || 1), 0.032, 8),
+        new THREE.MeshBasicMaterial({ color: colorHex })
+      );
+      tip.position.copy(endPt);
+      tip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), endTan);
+      tip.renderOrder = 3;
+      this.secondaryCurrentsGroup.add(tip);
+
+      // 2 animated flow cones gliding continuously along the current path
+      for (let k = 0; k < 2; k++) {
+        const marker = new THREE.Mesh(
+          coneGeo,
+          new THREE.MeshBasicMaterial({ color: isWarm ? 0xfef08a : 0xe0f2fe })
+        );
+        marker.renderOrder = 4;
+        this.secondaryCurrentsGroup.add(marker);
+        this._secCurAnimItems.push({
+          curve,
+          mesh: marker,
+          phase: (k * 0.5 + 0.1) % 1,
+          speed: 0.28,
+        });
+      }
+
+      if (state.showCurrentLabels) {
+        const [llat, llon] = cur.coords[Math.min(cur.coords.length - 1, cur.labelIdx || 1)];
+        this._labels.push({
+          pos: latLonToVec3(llat, llon, 1.028),
+          text: cur.name,
+          style: isWarm ? 'monsoon-warm' : 'monsoon-cool',
+          priority: 0,
+        });
+      }
+    }
+  }
+
+  _rebuildOceanCurrentLabels(snap, state) {
+    if (!state.showOceanCurrents || !state.showCurrentLabels || state.aquaplanet) return;
+    const list = snap.namedCurrents || [];
+    const decl = snap.solarDeclination;
+    for (const c of list) {
+      let text = c.name;
+      let style = c.type === 'warm' ? 'monsoon-warm' : c.type === 'cold' ? 'monsoon-cool' : 'cell';
+      if (c.type === 'seasonal') {
+        text = decl > 3 ? '↗ 印度洋夏季季風洋流' : decl < -3 ? '↙ 印度洋冬季季風洋流' : '⇄ 印度洋季風洋流';
+        style = decl > 3 ? 'monsoon-warm' : 'monsoon-cool';
+      } else {
+        text = (c.type === 'warm' ? '● ' : '● ') + c.name;
+      }
+      this._labels.push({
+        pos: latLonToVec3(c.lat, c.lon, 1.018),
+        text,
+        style,
+        priority: (c.name.includes('黑潮') || c.name.includes('灣流') || c.name.includes('秘魯')) ? 1 : 3,
+      });
+    }
   }
 
   /**
@@ -161,7 +359,8 @@ export class GlobeOverlays {
       return cCold.clone().lerp(cHot, f);
     };
 
-    const arrowGeo = new THREE.ConeGeometry(0.0135, 0.035, 10);
+    const tubeScale = state.cellTubeScale || 1.0;
+    const arrowGeo = new THREE.ConeGeometry(0.0135 * tubeScale, 0.035 * tubeScale, 10);
     arrowGeo.rotateX(Math.PI / 2);
 
     // Helper: build smooth closed 2D (lat, r, color) cross-section loop for a cell
@@ -367,7 +566,7 @@ export class GlobeOverlays {
           const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5);
           const tubularSegs = 80;
           const radialSegs = 8;
-          const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.0068, radialSegs, true);
+          const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.0068 * tubeScale, radialSegs, true);
 
           const posAttr = tubeGeo.attributes.position;
           const vColors = new Float32Array(posAttr.count * 3);
@@ -756,6 +955,17 @@ export class GlobeOverlays {
         item.mesh.lookAt(next);
       }
     }
+    for (const item of this._secCurAnimItems) {
+      item.phase = ((item.phase + safeDt * item.speed) % 0.92 + 0.92) % 0.92;
+      const pos = item.curve.getPointAt(item.phase);
+      const next = item.curve.getPointAt(Math.min(0.99, item.phase + 0.03));
+      if (pos && next) {
+        item.mesh.position.copy(pos);
+        item.mesh.lookAt(next);
+      }
+    }
+    this.cyclone3d.animate(safeDt);
+    this.walker3d.animate(safeDt);
   }
 
   /**
@@ -767,7 +977,7 @@ export class GlobeOverlays {
     const h = this.labelsCanvas.height;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     ctx.clearRect(0, 0, w, h);
-    if (this._labels.length === 0) return;
+    if (!state.showLabels || this._labels.length === 0) return;
 
     const camPos = camera.position;
     const camDir = camPos.clone().normalize();

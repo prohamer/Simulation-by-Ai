@@ -8,6 +8,8 @@
  */
 import { COLORMAPS } from './colormaps.js';
 import { extractContours, detectPressureCenters, detectTroughsAndRidges } from './contour.js';
+import { classifyOceanCurrentColor } from './globe3d.js';
+import { getEastAsiaSecondaryCurrents } from './globe3d-overlays.js';
 
 const NLAT = 73;
 const NLON = 144;
@@ -28,12 +30,20 @@ export class Map2DView {
     this._staticCache = null;
     this._staticKey = '';
 
-    // 2D animated wind particles
-    this.pCount = 750;
+    // 2D animated wind particles (adaptive count for mobile performance)
+    this.pCount = window.innerWidth <= 768 ? 420 : 750;
     this.pLat = new Float32Array(this.pCount);
     this.pLon = new Float32Array(this.pCount);
     this.pAge = new Float32Array(this.pCount);
     this.pTrail = [];
+
+    // 2D animated ocean current particles
+    this.oCount = window.innerWidth <= 768 ? 320 : 580;
+    this.oLat = new Float32Array(this.oCount);
+    this.oLon = new Float32Array(this.oCount);
+    this.oAge = new Float32Array(this.oCount);
+    this.oTrail = [];
+
     this._bounds = { lonMin: -30, lonMax: 330, latMin: -82, latMax: 82 };
     this._initParticles();
 
@@ -57,6 +67,29 @@ export class Map2DView {
     for (let i = 0; i < this.pCount; i++) {
       this._respawn(i, true);
     }
+    this.oTrail = new Array(this.oCount);
+    for (let i = 0; i < this.oCount; i++) {
+      this._respawnOcean(i, null, true);
+    }
+  }
+
+  _respawnOcean(i, snap = null, randomAge = false) {
+    const b = this._bounds;
+    const latMin = Math.max(-68, b.latMin);
+    const latMax = Math.min(62, b.latMax);
+    let lon = b.lonMin, lat = 0;
+    for (let t = 0; t < 14; t++) {
+      lon = b.lonMin + Math.random() * (b.lonMax - b.lonMin);
+      lat = latMin + Math.random() * Math.max(4, latMax - latMin);
+      if (!snap) break;
+      if (!snap.isOcean(lat, lon)) continue;
+      const cur = snap.sampleCurrent(lat, lon);
+      if (Number.isFinite(cur.u) && Math.hypot(cur.u, cur.v) > 0.025) break;
+    }
+    this.oLon[i] = lon;
+    this.oLat[i] = lat;
+    this.oAge[i] = randomAge ? Math.random() * 68 : 0;
+    this.oTrail[i] = [[lon, lat]];
   }
 
   _respawn(i, randomAge = false) {
@@ -109,107 +142,162 @@ export class Map2DView {
     const ctx = cache.getContext('2d');
     const b = this._bounds;
 
-    // 1. Background ocean fill
-    ctx.fillStyle = '#081529';
+    // 1. Background fill & NASA Blue Marble satellite base (when natural mode & not aquaplanet)
+    ctx.fillStyle = state.oceanMode === 'dark' ? '#091120' : '#081529';
     ctx.fillRect(0, 0, W, H);
-
-    // 2. Render thermal / SST / anomaly / precip heatmap via offscreen pixel buffer
-    const ow = this._offCanvas.width;
-    const oh = this._offCanvas.height;
-    const imgData = this._offCtx.createImageData(ow, oh);
-    const px = imgData.data;
 
     const mode = state.surfaceLayer;
     const cm = COLORMAPS[mode];
     const hasData = mode !== 'natural' && Boolean(cm);
 
-    for (let y = 0; y < oh; y++) {
-      const lat = b.latMax - ((y + 0.5) / oh) * (b.latMax - b.latMin);
-      for (let x = 0; x < ow; x++) {
-        const lon = b.lonMin + ((x + 0.5) / ow) * (b.lonMax - b.lonMin);
-        const off = (y * ow + x) * 4;
-        let r = 14, g = 34, bl = 64, a = 255;
+    if (!hasData && !state.aquaplanet && this.dataEngine.satImg) {
+      // Draw NASA Blue Marble satellite imagery projected cleanly onto [b.lonMin..b.lonMax, b.latMin..b.latMax]
+      const img = this.dataEngine.satImg;
+      const iw = img.width;
+      const ih = img.height;
+      const sy = ((90 - b.latMax) / 180) * ih;
+      const sh = ((b.latMax - b.latMin) / 180) * ih;
 
-        if (hasData) {
-          const v = snap.sample(mode, lat, lon);
-          if (!Number.isNaN(v)) {
-            const rgb = cm.sample(v);
-            r = Math.round(r * (1 - state.surfaceOpacity) + rgb[0] * state.surfaceOpacity);
-            g = Math.round(g * (1 - state.surfaceOpacity) + rgb[1] * state.surfaceOpacity);
-            bl = Math.round(bl * (1 - state.surfaceOpacity) + rgb[2] * state.surfaceOpacity);
-          } else {
-            // Land masked (e.g. SST mode)
-            r = 34; g = 46; bl = 58;
-          }
-        } else if (!state.aquaplanet) {
-          const elev = snap.sample('elev', lat, lon);
-          if (elev > 25) {
-            const f = Math.min(1, elev / 4000);
-            r = Math.round(38 + f * 95);
-            g = Math.round(68 + f * 75);
-            bl = Math.round(52 + f * 65);
-          }
-        }
+      // Split across -180/180 seam if bounds cross 180° (like Global -30..330)
+      const drawLonSlice = (lonA, lonB) => {
+        // lonA, lonB inside [-180, 180]
+        const sx = ((lonA + 180) / 360) * iw;
+        const sw = ((lonB - lonA) / 360) * iw;
+        const dx = ((lonA - b.lonMin) / (b.lonMax - b.lonMin)) * W;
+        const dw = ((lonB - lonA) / (b.lonMax - b.lonMin)) * W;
+        ctx.drawImage(img, sx, sy, sw, sh, dx, 0, dw + 1, H);
+      };
 
-        // Cloud cover veil
-        if (state.showClouds) {
-          const cov = snap.sample('cloud', lat, lon);
-          if (cov > 32) {
-            const cf = Math.min(0.75, ((cov - 32) / 68) * state.cloudOpacity * 0.72);
-            r = Math.round(r * (1 - cf) + 245 * cf);
-            g = Math.round(g * (1 - cf) + 250 * cf);
-            bl = Math.round(bl * (1 - cf) + 255 * cf);
-          }
-        }
+      if (b.lonMax <= 180) {
+        drawLonSlice(b.lonMin, b.lonMax);
+      } else {
+        // Left part: [b.lonMin..180]
+        drawLonSlice(b.lonMin, 180);
+        // Right part: [180..b.lonMax] maps to [-180 .. b.lonMax-360] in source image
+        const sx2 = 0;
+        const sw2 = ((b.lonMax - 180) / 360) * iw;
+        const dx2 = ((180 - b.lonMin) / (b.lonMax - b.lonMin)) * W;
+        const dw2 = ((b.lonMax - 180) / (b.lonMax - b.lonMin)) * W;
+        ctx.drawImage(img, sx2, sy, sw2, sh, dx2, 0, dw2 + 1, H);
+      }
 
-        // Optional precip rain highlight
-        if (state.showPrecipOverlay) {
-          const pr = snap.sample('precip', lat, lon);
-          if (pr > 3.0) {
-            const pf = Math.min(0.65, ((pr - 3.0) / 10) * 0.65);
-            const prgb = COLORMAPS.precip.sample(pr);
-            r = Math.round(r * (1 - pf) + prgb[0] * pf);
-            g = Math.round(g * (1 - pf) + prgb[1] * pf);
-            bl = Math.round(bl * (1 - pf) + prgb[2] * pf);
-          }
-        }
-
-        px[off] = r; px[off + 1] = g; px[off + 2] = bl; px[off + 3] = a;
+      // Subtle tint for dark-ocean or bathymetry contrast on 2D map
+      if (state.oceanMode === 'dark') {
+        ctx.fillStyle = 'rgba(6, 12, 24, 0.34)';
+        ctx.fillRect(0, 0, W, H);
+      } else if (state.oceanMode === 'bathymetry') {
+        ctx.fillStyle = 'rgba(120, 96, 62, 0.16)';
+        ctx.fillRect(0, 0, W, H);
       }
     }
 
-    this._offCtx.putImageData(imgData, 0, 0);
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this._offCanvas, 0, 0, W, H);
+    // 2. Render thermal / SST / anomaly / precip heatmap + clouds via offscreen pixel buffer
+    if (hasData || state.showClouds || state.showPrecipOverlay || state.aquaplanet) {
+      const ow = this._offCanvas.width;
+      const oh = this._offCanvas.height;
+      const imgData = this._offCtx.createImageData(ow, oh);
+      const px = imgData.data;
+
+      for (let y = 0; y < oh; y++) {
+        const lat = b.latMax - ((y + 0.5) / oh) * (b.latMax - b.latMin);
+        for (let x = 0; x < ow; x++) {
+          const lon = b.lonMin + ((x + 0.5) / ow) * (b.lonMax - b.lonMin);
+          const off = (y * ow + x) * 4;
+          let r = 0, g = 0, bl = 0, a = 0;
+
+          if (hasData) {
+            const v = snap.sample(mode, lat, lon);
+            if (!Number.isNaN(v)) {
+              const rgb = cm.sample(v);
+              r = rgb[0]; g = rgb[1]; bl = rgb[2];
+              a = Math.round(state.surfaceOpacity * 255);
+            } else {
+              r = 34; g = 46; bl = 58; a = 245;
+            }
+          } else if (state.aquaplanet) {
+            r = 12; g = 34; bl = 66; a = 255;
+          }
+
+          // Cloud cover veil
+          if (state.showClouds) {
+            const cov = snap.sample('cloud', lat, lon);
+            if (cov > 32) {
+              const cf = Math.min(0.75, ((cov - 32) / 68) * state.cloudOpacity * 0.72);
+              if (a === 0) {
+                r = 242; g = 248; bl = 255; a = Math.round(cf * 235);
+              } else {
+                r = Math.round(r * (1 - cf) + 245 * cf);
+                g = Math.round(g * (1 - cf) + 250 * cf);
+                bl = Math.round(bl * (1 - cf) + 255 * cf);
+              }
+            }
+          }
+
+          // Optional precip rain highlight
+          if (state.showPrecipOverlay) {
+            const pr = snap.sample('precip', lat, lon);
+            if (pr > 3.0) {
+              const pf = Math.min(0.65, ((pr - 3.0) / 10) * 0.65);
+              const prgb = COLORMAPS.precip.sample(pr);
+              if (a === 0) {
+                r = prgb[0]; g = prgb[1]; bl = prgb[2]; a = Math.round(pf * 230);
+              } else {
+                r = Math.round(r * (1 - pf) + prgb[0] * pf);
+                g = Math.round(g * (1 - pf) + prgb[1] * pf);
+                bl = Math.round(bl * (1 - pf) + prgb[2] * pf);
+              }
+            }
+          }
+
+          px[off] = r; px[off + 1] = g; px[off + 2] = bl; px[off + 3] = a;
+        }
+      }
+
+      this._offCtx.putImageData(imgData, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(this._offCanvas, 0, 0, W, H);
+    }
 
     // 3. Lat/Lon Graticule
     if (state.showGridLines) {
       ctx.save();
-      ctx.lineWidth = 1;
-      const latStep = b.latMax - b.latMin < 70 ? 10 : 30;
-      const lonStep = b.lonMax - b.lonMin < 110 ? 10 : 30;
+      const bold = Boolean(state.gridBoldMode);
+      const gridAlpha = Math.max(0.12, Math.min(1, (state.gridOpacity ?? 0.32) * (bold ? 1.5 : 1.0)));
+      const gridCol = state.gridColor || '#94a3b8';
+      const latStep = state.gridDenseMode ? 15 : (b.latMax - b.latMin < 70 ? 10 : 30);
+      const lonStep = state.gridDenseMode ? 15 : (b.lonMax - b.lonMin < 110 ? 10 : 30);
 
-      for (let lat = -60; lat <= 60; lat += latStep) {
+      for (let lat = -75; lat <= 75; lat += latStep) {
         if (lat < b.latMin || lat > b.latMax) continue;
         const [, y] = this._proj(b.lonMin, lat, W, H);
-        ctx.strokeStyle = lat === 0 ? 'rgba(56,189,248,0.55)' : 'rgba(148,163,184,0.22)';
+        ctx.lineWidth = lat === 0 ? (bold ? 2.4 : 1.3) : (bold ? 1.8 : 0.9);
+        ctx.strokeStyle = lat === 0 ? 'rgba(56,189,248,0.75)' : gridCol;
+        ctx.globalAlpha = lat === 0 ? 1 : gridAlpha;
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-        ctx.fillStyle = 'rgba(203,213,225,0.68)';
-        ctx.font = '600 10px system-ui, sans-serif';
-        ctx.fillText(lat === 0 ? '0°' : lat > 0 ? `${lat}°N` : `${-lat}°S`, 6, y - 3);
+        ctx.globalAlpha = 1;
+        if (state.showLabels) {
+          ctx.fillStyle = 'rgba(203,213,225,0.72)';
+          ctx.font = '600 10px system-ui, sans-serif';
+          ctx.fillText(lat === 0 ? '0°' : lat > 0 ? `${lat}°N` : `${-lat}°S`, 6, y - 3);
+        }
       }
 
       const startLon = Math.ceil(b.lonMin / lonStep) * lonStep;
       for (let lon = startLon; lon <= b.lonMax; lon += lonStep) {
         const [x] = this._proj(lon, 0, W, H);
-        ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+        ctx.lineWidth = bold ? 1.6 : 0.85;
+        ctx.strokeStyle = gridCol;
+        ctx.globalAlpha = gridAlpha * 0.85;
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
-        let dispLon = lon;
-        if (dispLon > 180) dispLon -= 360;
-        const lbl = dispLon === 0 ? '0°' : dispLon === 180 || dispLon === -180 ? '180°' : dispLon > 0 ? `${dispLon}°E` : `${-dispLon}°W`;
-        ctx.fillStyle = 'rgba(203,213,225,0.62)';
-        ctx.font = '600 10px system-ui, sans-serif';
-        ctx.fillText(lbl, x + 3, H - 6);
+        ctx.globalAlpha = 1;
+        if (state.showLabels) {
+          let dispLon = lon;
+          if (dispLon > 180) dispLon -= 360;
+          const lbl = dispLon === 0 ? '0°' : dispLon === 180 || dispLon === -180 ? '180°' : dispLon > 0 ? `${dispLon}°E` : `${-dispLon}°W`;
+          ctx.fillStyle = 'rgba(203,213,225,0.68)';
+          ctx.font = '600 10px system-ui, sans-serif';
+          ctx.fillText(lbl, x + 3, H - 6);
+        }
       }
 
       // Subsolar latitude line
@@ -272,7 +360,7 @@ export class Map2DView {
         }
         ctx.stroke();
 
-        if (isBold) {
+        if (isBold && state.showLabels) {
           ctx.font = '700 10.5px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -290,7 +378,7 @@ export class Map2DView {
       }
 
       // Pressure Centers H / L
-      const centers = detectPressureCenters(snap.fields.slp);
+      const centers = state.showLabels ? detectPressureCenters(snap.fields.slp) : [];
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const ct of centers) {
@@ -337,7 +425,7 @@ export class Map2DView {
         }
         ctx.stroke();
 
-        if (is5880 || c.level % 120 === 0) {
+        if ((is5880 || c.level % 120 === 0) && state.showLabels) {
           ctx.font = is5880 ? '800 11.5px "Noto Sans TC", sans-serif' : '700 10px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -356,7 +444,7 @@ export class Map2DView {
       }
 
       // Troughs & Ridges
-      const trs = detectTroughsAndRidges(snap.fields.hgt500);
+      const trs = state.showLabels ? detectTroughsAndRidges(snap.fields.hgt500) : [];
       ctx.font = '800 11px "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -403,7 +491,81 @@ export class Map2DView {
       this._drawWindBarbs(ctx, snap, state.windLevel, W, H);
     }
 
-    // 9. Synoptic Weather Fronts (Cold / Warm / Stationary with textbook symbols!)
+    // 9. Named Ocean Current Labels (when Ocean Currents & Labels are enabled)
+    if (state.showOceanCurrents && state.showCurrentLabels && state.showLabels && !state.aquaplanet) {
+      const list = snap.namedCurrents || [];
+      const decl = snap.solarDeclination;
+      ctx.save();
+      ctx.font = '700 10.5px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const c of list) {
+        if (c.lat < b.latMin + 2 || c.lat > b.latMax - 2) continue;
+        const [x, y] = this._proj(c.lon, c.lat, W, H);
+        if (x < 34 || x > W - 34) continue;
+        let txt = c.name;
+        let col = c.type === 'warm' ? '#fca5a5' : '#7dd3fc';
+        if (c.type === 'seasonal') {
+          txt = decl > 3 ? '↗ 印度洋夏季洋流' : decl < -3 ? '↙ 印度洋冬季洋流' : '⇄ 印度洋季風洋流';
+          col = decl > 3 ? '#fca5a5' : '#7dd3fc';
+        }
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(4, 10, 22, 0.9)';
+        ctx.strokeText(txt, x, y);
+        ctx.fillStyle = col;
+        ctx.fillText(txt, x, y);
+      }
+      ctx.restore();
+    }
+
+    // 9b. Seasonal East Asia / Taiwan Secondary Ocean Currents (China Coastal, Kuroshio Branch, Tsushima)
+    if (state.showSecondaryCurrents && !state.aquaplanet) {
+      const secList = getEastAsiaSecondaryCurrents(snap.solarDeclination);
+      ctx.save();
+      for (const cur of secList) {
+        const pts = cur.coords.map(([lat, lon]) => this._proj(lon, lat, W, H));
+        const isWarm = cur.type === 'warm';
+        const col = isWarm ? '#ff6b3d' : '#22c3ff';
+        ctx.strokeStyle = col;
+        ctx.fillStyle = col;
+        ctx.lineWidth = Math.max(2.6, (b.lonMax - b.lonMin < 120 ? 3.8 : 2.6) * (cur.radiusScale || 1));
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.stroke();
+
+        // Arrowhead at end
+        if (pts.length >= 2) {
+          const [x0, y0] = pts[pts.length - 2];
+          const [x1, y1] = pts[pts.length - 1];
+          const ang = Math.atan2(y1 - y0, x1 - x0);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x1 - 10 * Math.cos(ang - 0.5), y1 - 10 * Math.sin(ang - 0.5));
+          ctx.lineTo(x1 - 10 * Math.cos(ang + 0.5), y1 - 10 * Math.sin(ang + 0.5));
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        if (state.showCurrentLabels && state.showLabels) {
+          const [lx, ly] = pts[Math.min(pts.length - 1, cur.labelIdx || 1)];
+          if (lx > 30 && lx < W - 30 && ly > 16 && ly < H - 16) {
+            ctx.font = '800 11px "Noto Sans TC", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = 'rgba(4, 10, 22, 0.92)';
+            ctx.strokeText(cur.name, lx, ly - 10);
+            ctx.fillStyle = isWarm ? '#fecaca' : '#bae6fd';
+            ctx.fillText(cur.name, lx, ly - 10);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // 10. Synoptic Weather Fronts (Cold / Warm / Stationary with textbook symbols!)
     if (state.showFronts && snap.caseMeta && snap.caseMeta.fronts) {
       for (const fr of snap.caseMeta.fronts) {
         this._drawWeatherFront(ctx, fr, W, H);
@@ -561,6 +723,7 @@ export class Map2DView {
       state.dataMode,
       state.dataMode === 'case' ? state.activeCaseId : state.monthFloat.toFixed(2),
       state.surfaceLayer,
+      state.oceanMode,
       state.surfaceOpacity.toFixed(2),
       state.showClouds ? state.cloudOpacity.toFixed(2) : '0',
       state.showPrecipOverlay ? 1 : 0,
@@ -570,7 +733,10 @@ export class Map2DView {
       state.showWindBarbs ? state.windLevel : 0,
       state.showFronts ? 1 : 0,
       state.showSubsolar ? 1 : 0,
-      state.showGridLines ? 1 : 0,
+      state.showGridLines ? `${state.gridColor}:${state.gridBoldMode ? 1 : 0}:${state.gridDenseMode ? 1 : 0}:${(state.gridOpacity ?? 0.36).toFixed(2)}` : '0',
+      state.showLabels ? 1 : 0,
+      state.showOceanCurrents && state.showCurrentLabels ? 1 : 0,
+      state.showSecondaryCurrents ? (state.showCurrentLabels ? 2 : 1) : 0,
       state.earthRotation ? 1 : 0,
       state.aquaplanet ? 1 : 0,
       this._bounds.lonMin,
@@ -586,13 +752,81 @@ export class Map2DView {
     ctx.clearRect(0, 0, W, H);
     ctx.drawImage(this._staticCache, 0, 0);
 
+    const flowSpd = (state.windSpeedScale || 1.0) * (state.simSpeedMult || 1.0);
+
+    // Animated 2D Surface Ocean Currents (warm coral-red / cold sapphire-blue)
+    if (state.showOceanCurrents && snap.sampleCurrent) {
+      const b = this._bounds;
+      const zoomFactor = (b.lonMax - b.lonMin) / 360;
+      const adv = 1.65 * flowSpd * zoomFactor * Math.min(dt, 0.05) * 60;
+
+      ctx.save();
+      ctx.lineWidth = Math.max(1.8, W / 580);
+      ctx.lineCap = 'round';
+
+      for (let i = 0; i < this.oCount; i++) {
+        this.oAge[i] += 1;
+        if (this.oAge[i] > 70) this._respawnOcean(i, snap, false);
+
+        const lat = this.oLat[i];
+        const lon = this.oLon[i];
+        if (!snap.isOcean(lat, lon)) {
+          this._respawnOcean(i, snap, false);
+          continue;
+        }
+        const { u, v } = snap.sampleCurrent(lat, lon);
+        const spd = Number.isFinite(u) && Number.isFinite(v) ? Math.hypot(u, v) : NaN;
+        if (!Number.isFinite(spd) || spd < 0.02) {
+          this._respawnOcean(i, snap, false);
+          continue;
+        }
+
+        const cosLat = Math.max(0.25, Math.cos((lat * Math.PI) / 180));
+        const eff = adv * (0.55 + 0.45 * Math.min(1.6, spd / 0.25)) / Math.max(0.12, spd) * Math.min(0.42, spd);
+        const nLat = lat + (v / spd) * eff;
+        const nLon = lon + ((u / spd) * eff) / cosLat;
+        const midLat = (lat + nLat) * 0.5;
+        const midLon = (lon + nLon) * 0.5;
+        const hitLand = nLat < b.latMin || nLat > b.latMax || nLon < b.lonMin || nLon > b.lonMax || !snap.isOcean(midLat, midLon) || !snap.isOcean(nLat, nLon);
+        const nxt = hitLand ? { u: NaN } : snap.sampleCurrent(nLat, nLon);
+
+        if (hitLand || !Number.isFinite(nxt.u)) {
+          this._respawnOcean(i, snap, false);
+          continue;
+        }
+
+        this.oLat[i] = nLat;
+        this.oLon[i] = nLon;
+        const tr = this.oTrail[i];
+        tr.push([nLon, nLat]);
+        if (tr.length > 10) tr.shift();
+
+        if (tr.length >= 2) {
+          const sst = snap.sample('sst', lat, lon);
+          const zSST = snap.getZonalSST(lat);
+          const [cr, cg, cb] = classifyOceanCurrentColor(lat, u, v, sst, zSST);
+          const spdBoost = 0.48 + 0.52 * Math.min(1, spd / 0.28);
+          const alpha = Math.min(0.92, (this.oAge[i] < 10 ? this.oAge[i] / 10 : this.oAge[i] > 58 ? (70 - this.oAge[i]) / 12 : 1) * 0.9 * spdBoost);
+          ctx.strokeStyle = `rgba(${Math.round(cr * 255)},${Math.round(cg * 255)},${Math.round(cb * 255)},${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          for (let k = 0; k < tr.length; k++) {
+            const [px, py] = this._proj(tr[k][0], tr[k][1], W, H);
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     // Animated 2D Wind Streamlines
     if (state.showWind) {
       const lv = state.windLevel;
       const maxSpd = lv === 250 ? 60 : lv === 500 ? 35 : 20;
       const b = this._bounds;
       const zoomFactor = (b.lonMax - b.lonMin) / 360;
-      const adv = (lv === 250 ? 0.042 : lv === 500 ? 0.062 : 0.095) * zoomFactor * Math.min(dt, 0.05) * 60;
+      const adv = (lv === 250 ? 0.042 : lv === 500 ? 0.062 : 0.095) * flowSpd * zoomFactor * Math.min(dt, 0.05) * 60;
 
       ctx.save();
       ctx.lineWidth = Math.max(1.2, W / 900);

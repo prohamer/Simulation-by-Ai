@@ -7,6 +7,8 @@ import { ClimateDataEngine } from './data-loader.js';
 import { Globe3D } from './globe3d.js';
 import { Map2DView } from './map2d.js';
 import { UIController } from './ui.js';
+import { renderFrontCrossSection } from './cyclone-fronts.js';
+import { renderWalkerOceanSection } from './enso-walker.js';
 
 async function bootstrap() {
   const loadOverlay = document.getElementById('loading-overlay');
@@ -60,6 +62,8 @@ async function bootstrap() {
   const ui = new UIController(engine, {
     onCameraPreset: (preset) => globe3d.flyTo(preset),
     onRecenterGlobe: () => globe3d.recenter(),
+    onGetCameraView: () => globe3d.getCameraView(),
+    onSetCameraView: (view) => globe3d.setCameraView(view),
     onResizeViews: resizeAll,
   });
 
@@ -82,11 +86,42 @@ async function bootstrap() {
     syncAll(state, changed);
   });
 
-  window.addEventListener('resize', resizeAll);
+  const handleViewportChange = () => {
+    resizeAll();
+    if (activeSnap) ui.syncUI(store.get(), activeSnap);
+  };
+  window.addEventListener('resize', handleViewportChange);
+  window.addEventListener('orientationchange', () => setTimeout(handleViewportChange, 150));
 
   // Initial sync
   syncAll(store.get(), ['init']);
   resizeAll();
+
+  // Mount Classroom Whiteboard SketchLayer (collapsed by default, zero interference with 3D orbit when collapsed!)
+  let sketch = null;
+  if (window.SketchLayer) {
+    const stageHost = document.getElementById('stage-area');
+    const sketchHostCanvas = document.getElementById('globe-canvas');
+    if (stageHost && sketchHostCanvas) {
+      sketch = window.SketchLayer.create(sketchHostCanvas, {
+        toWorld: (sx, sy) => ({ x: sx, y: sy }),
+        toScreen: (x, y) => ({ x, y }),
+        zoom: () => 1,
+      }, {
+        collapsed: true,
+        position: 'top-right',
+        theme: store.get().theme,
+        tools: ['select', 'pen', 'highlighter', 'arrow', 'line', 'ellipse', 'text', 'laser', 'eraser'],
+        scaleWithZoom: false,
+      });
+      // Sync sketch theme when user toggles dark/light
+      store.subscribe((s, changed) => {
+        if (changed.includes('theme') && sketch) {
+          sketch.redraw();
+        }
+      });
+    }
+  }
 
   // Fade out loading screen
   if (loadOverlay) {
@@ -106,7 +141,7 @@ async function bootstrap() {
 
     // Advance continuous seasonal animation if playing
     if (state.playing && state.dataMode === 'monthly') {
-      const nextMonth = (state.monthFloat + dt * state.playSpeed) % 12;
+      const nextMonth = (state.monthFloat + dt * state.playSpeed * (state.simSpeedMult || 1.0)) % 12;
       state.monthFloat = nextMonth;
       // Throttle heavy texture/contour re-sync to ~15 Hz while wind particles stay 60 FPS!
       if (now - lastDataSyncTime > 65) {
@@ -128,6 +163,25 @@ async function bootstrap() {
       compareLeft.renderFrame(snapL, leftState, dt);
       compareRight.renderFrame(snapR, rightState, dt);
     }
+
+    // Animate D1 Front Cross-Section or D2 Walker/Thermocline Section when open
+    if (state.showCyclone3D && state.viewMode !== 'compare') {
+      renderFrontCrossSection(
+        document.getElementById('front-section-canvas'),
+        state.frontSectionMode,
+        state.cycloneStage,
+        elapsed * (state.simSpeedMult || 1.0)
+      );
+    }
+    if (state.ensoMode !== 'off' && state.viewMode !== 'compare') {
+      renderWalkerOceanSection(
+        document.getElementById('walker-section-canvas'),
+        state.ensoMode,
+        elapsed * (state.simSpeedMult || 1.0)
+      );
+    }
+
+    if (sketch) sketch.redraw();
   }
 
   requestAnimationFrame(frame);
@@ -139,12 +193,19 @@ function buildCompareStates(base) {
     ...base,
     dataMode: 'monthly',
     activeCaseId: null,
+    ensoMode: 'off',
     showFronts: false,
     showHgt500: false,
     showTemp500: false,
     showWindBarbs: false,
     probePoint: null,
   };
+  if (base.compareMode === 'enso_compare') {
+    return {
+      leftState: { ...cleanBase, surfaceLayer: 'sst', ensoMode: 'el_nino', earthRotation: true, aquaplanet: false },
+      rightState: { ...cleanBase, surfaceLayer: 'sst', ensoMode: 'la_nina', earthRotation: true, aquaplanet: false },
+    };
+  }
   if (base.compareMode === 'jan_jul') {
     return {
       leftState: { ...cleanBase, monthFloat: 0, earthRotation: true, aquaplanet: false },
