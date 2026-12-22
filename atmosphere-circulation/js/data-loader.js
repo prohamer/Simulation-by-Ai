@@ -28,9 +28,13 @@ export class ClimateDataEngine {
     this.oceanMaskW = 720;
     this.oceanMaskH = 360;
     this.oceanMask = null; // Uint8Array(720*360): 1 = true ocean (from lossless ETOPO1), 0 = land
+    this.gridOcean = null; // Uint8Array(NGRID): 1 = 2.5° grid point is ocean (for zonal SST statistics)
 
-    this._cacheKey = '';
-    this._cachedSnap = null;
+    // Small LRU of recent snapshots. Compare mode asks for two different states every frame,
+    // so a single-entry cache missed every time and rebuilt both snapshots per frame.
+    this._snapCache = new Map(); // key -> snapshot (Map keeps insertion order = recency)
+    this._snapCacheMax = 8;
+    this._snapSerial = 0;
   }
 
   async load(onProgress) {
@@ -176,6 +180,16 @@ export class ClimateDataEngine {
       mask[k] = data[k * 4] > 190 ? 1 : 0;
     }
     this.oceanMask = mask;
+
+    // OISST v2 fills land points with interpolated values, so SST must be masked by the
+    // land/sea mask before it is shown or averaged. Pre-compute the mask on the 2.5° grid.
+    const grid = new Uint8Array(NGRID);
+    for (let j = 0; j < NLAT; j++) {
+      for (let i = 0; i < NLON; i++) {
+        grid[j * NLON + i] = this.isOceanPoint(90 - j * 2.5, i * 2.5) ? 1 : 0;
+      }
+    }
+    this.gridOcean = grid;
   }
 
   isOceanPoint(lat, lon) {
@@ -195,8 +209,12 @@ export class ClimateDataEngine {
     const ensoKey = ensoMode && ensoMode !== 'off' ? `enso:${ensoMode}` : '';
     const mKey = ensoKey || (dataMode === 'case' && activeCaseId ? `case:${activeCaseId}` : `m:${monthFloat.toFixed(2)}`);
     const key = `${mKey}|rot:${earthRotation ? 1 : 0}|aqua:${aquaplanet ? 1 : 0}`;
-    if (key === this._cacheKey && this._cachedSnap) {
-      return this._cachedSnap;
+    const cached = this._snapCache.get(key);
+    if (cached) {
+      // refresh recency
+      this._snapCache.delete(key);
+      this._snapCache.set(key, cached);
+      return cached;
     }
 
     let raw = {};
@@ -364,6 +382,8 @@ export class ClimateDataEngine {
       let s = 0, c = 0;
       const row = j * NLON;
       for (let i = 0; i < NLON; i++) {
+        // Ocean points only: OISST land values are interpolated fill, not sea temperature
+        if (!aquaplanet && this.gridOcean && !this.gridOcean[row + i]) continue;
         const v = sstArr[row + i];
         if (!Number.isNaN(v)) { s += v; c++; }
       }
@@ -371,7 +391,8 @@ export class ClimateDataEngine {
     }
 
     // Interpolate monthly surface ocean currents (2°x2° grid)
-    const oceanMonth = dataMode === 'case' && activeCaseMeta ? activeCaseMeta.monthHint : monthFloat;
+    // ENSO snapshots are December fields, so pair them with December ocean currents
+    const oceanMonth = ensoKey ? 11 : (dataMode === 'case' && activeCaseMeta ? activeCaseMeta.monthHint : monthFloat);
     const omf = ((oceanMonth % 12) + 12) % 12;
     const om0 = Math.floor(omf) % 12;
     const om1 = (om0 + 1) % 12;
@@ -425,6 +446,7 @@ export class ClimateDataEngine {
     };
 
     const snap = {
+      id: ++this._snapSerial, // unique per snapshot: views use it to know when data really changed
       nLat: NLAT,
       nLon: NLON,
       solarDeclination: decl,
@@ -436,6 +458,9 @@ export class ClimateDataEngine {
       namedCurrents: oMeta.namedCurrents || [],
       sample: (fieldName, lat, lon) => this.sampleArray(fields[fieldName], lat, lon),
       isOcean: (lat, lon) => aquaplanet || this.isOceanPoint(lat, lon),
+      /** SST at a point, NaN over land (OISST land values are fill, not real SST) */
+      sampleSST: (lat, lon) => (aquaplanet || this.isOceanPoint(lat, lon))
+        ? this.sampleArray(fields.sst, lat, lon) : NaN,
       sampleCurrent: (lat, lon) => {
         if (aquaplanet) {
           // Pure zonal wind-driven drift on aquaplanet
@@ -455,8 +480,10 @@ export class ClimateDataEngine {
       },
     };
 
-    this._cacheKey = key;
-    this._cachedSnap = snap;
+    this._snapCache.set(key, snap);
+    if (this._snapCache.size > this._snapCacheMax) {
+      this._snapCache.delete(this._snapCache.keys().next().value);
+    }
     return snap;
   }
 
@@ -588,7 +615,7 @@ export class ClimateDataEngine {
       out.push({
         month: m,
         t2m: this.sampleArray(this.monthly.t2m[m], lat, lon),
-        sst: this.sampleArray(this.monthly.sst[m], lat, lon),
+        sst: this.isOceanPoint(lat, lon) ? this.sampleArray(this.monthly.sst[m], lat, lon) : NaN,
         slp: this.sampleArray(this.monthly.slp[m], lat, lon),
         precip: this.sampleArray(this.monthly.precip[m], lat, lon),
         u1000,

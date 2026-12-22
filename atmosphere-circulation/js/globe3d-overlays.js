@@ -149,6 +149,23 @@ export class GlobeOverlays {
     this._shellUniforms = { uTime: { value: 0.0 } };
     // Projected 2D screen labels list
     this._labels = []; // { pos: Vector3, text, subtext?, style, priority }
+    // Per-layer rebuild cache: { [layer]: { key, labels } }. A layer is rebuilt only when its key changes.
+    this._layerCache = {};
+  }
+
+  /**
+   * Rebuild one overlay layer only if its inputs changed. Labels the layer pushed last time are reused.
+   * `key` must cover every state/snapshot value that the rebuild function reads.
+   */
+  _syncLayer(name, key, rebuild) {
+    const c = this._layerCache[name];
+    if (c && c.key === key) {
+      for (const lb of c.labels) this._labels.push(lb);
+      return;
+    }
+    const start = this._labels.length;
+    rebuild();
+    this._layerCache[name] = { key, labels: this._labels.slice(start) };
   }
 
   getActiveMeridians(state) {
@@ -172,12 +189,35 @@ export class GlobeOverlays {
 
   syncData(snap, state) {
     this._labels = [];
-    this._rebuildThreeCells(snap, state);
-    this._rebuildVerticalColumns(snap, state);
-    this._rebuildMonsoonOverlay(snap, state);
+    const decl = snap.solarDeclination;
+    const f = (b) => (b ? 1 : 0);
+
+    // Geometry depends on the seasonal ITCZ (0.55 × declination). Quantising to ~1° of ITCZ keeps
+    // playback smooth without rebuilding ~30 tube meshes on every 15 Hz data tick.
+    const cellsOn = state.showThreeCells || state.showCellShells;
+    this._syncLayer('cells', cellsOn ? [
+      f(state.showThreeCells), f(state.showCellShells), this.getActiveMeridians(state).join(','),
+      Math.round(decl * 0.55), f(state.earthRotation), f(state.aquaplanet), state.cellTubeScale || 1,
+    ].join('|') : 'off', () => this._rebuildThreeCells(snap, state));
+
+    this._syncLayer('vertical', state.showVerticalFlow ? `on|${snap.id}` : 'off',
+      () => this._rebuildVerticalColumns(snap, state));
+
+    this._syncLayer('monsoon', state.showMonsoonOverlay
+      ? [f(state.aquaplanet), f(state.earthRotation), decl.toFixed(1)].join('|') : 'off',
+      () => this._rebuildMonsoonOverlay(snap, state));
+
+    // Labels only (no geometry): cheap, always rebuilt
     this._rebuildOceanCurrentLabels(snap, state);
-    this._rebuildSecondaryCurrents(snap, state);
-    this._rebuildSynopticOverlay(snap, state);
+
+    this._syncLayer('secondary', state.showSecondaryCurrents
+      ? [f(state.aquaplanet), f(state.showCurrentLabels), decl.toFixed(1)].join('|') : 'off',
+      () => this._rebuildSecondaryCurrents(snap, state));
+
+    const synOn = state.showFronts || state.showHgt500 || state.showSurfaceIsobars || state.showTemp500;
+    this._syncLayer('synoptic', synOn ? [
+      f(state.showFronts), f(state.showHgt500), f(state.showSurfaceIsobars), f(state.showTemp500), snap.id,
+    ].join('|') : 'off', () => this._rebuildSynopticOverlay(snap, state));
 
     // Phase D1 & D2 3D overlays & labels
     this.cyclone3d.sync(state.showCyclone3D, state.cycloneStage);
@@ -279,7 +319,10 @@ export class GlobeOverlays {
   _rebuildThreeCells(snap, state) {
     disposeGroup(this.cellsGroup);
     disposeGroup(this.shellsGroup);
+    // Keep arrow positions across rebuilds (e.g. seasonal playback) so they keep gliding instead of resetting
+    const prevPhases = this._cellAnimItems.map((it) => it.phase);
     this._cellAnimItems = [];
+    this._restoreCellPhases = prevPhases;
     if (!state.showThreeCells && !state.showCellShells) return;
 
     const meridians = this.getActiveMeridians(state);
@@ -602,10 +645,11 @@ export class GlobeOverlays {
             const cone = new THREE.Mesh(arrowGeo, coneMat);
             cone.renderOrder = 2;
             this.cellsGroup.add(cone);
+            const prev = this._restoreCellPhases ? this._restoreCellPhases[this._cellAnimItems.length] : undefined;
             this._cellAnimItems.push({
               curve,
               mesh: cone,
-              phase: a / 3,
+              phase: Number.isFinite(prev) ? prev : a / 3,
               speed: 0.13,
             });
           }

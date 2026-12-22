@@ -8,6 +8,12 @@
  */
 import * as THREE from '../vendor/three.module.min.js';
 
+/**
+ * Lifecycle stage at which the cold front catches the warm front (start of occlusion).
+ * Shared by the 3D model, the 2D cross-section and the UI stage label so all three agree.
+ */
+export const OCCLUSION_STAGE = 0.62;
+
 function latLonToVec3(lat, lon, r = 1.0) {
   const theta = ((90 - lat) * Math.PI) / 180;
   const phi = ((lon + 180) * Math.PI) / 180;
@@ -81,12 +87,12 @@ export class Cyclone3DModel {
     }
 
     // Evolution geometry: as stage increases 0 -> 1, cold front swings eastward to catch warm front -> occlusion!
-    const occlLen = Math.max(0, (stage - 0.58) / 0.42); // 0..1 occluded fraction
+    const occlLen = Math.max(0, (stage - OCCLUSION_STAGE) / (1 - OCCLUSION_STAGE)); // 0..1 occluded fraction
     const tripleLat = cLat - occlLen * 5.2;
     const tripleLon = cLon + occlLen * 5.8;
 
-    // 2. Occluded Front (Purple) when stage > 0.58
-    if (occlLen > 0.04) {
+    // 2. Occluded Front (Purple) once stage passes OCCLUSION_STAGE
+    if (occlLen > 0.02) {
       const occPts = [
         latLonToVec3(cLat, cLon, 1.016),
         latLonToVec3((cLat + tripleLat) * 0.5 + 0.6, (cLon + tripleLon) * 0.5 + 1.2, 1.016),
@@ -373,7 +379,7 @@ export function renderFrontCrossSection(canvas, mode = 'both', stage = 0.5, elap
     ctx.restore();
   };
 
-  const isOccluded = mode === 'occluded' || (mode === 'both' && stage > 0.72);
+  const isOccluded = mode === 'occluded' || (mode === 'both' && stage >= OCCLUSION_STAGE);
 
   if (mode === 'cold') {
     // Detailed Cold Front cross-section (Cold air wedge advancing left -> right)
@@ -457,9 +463,14 @@ export function renderFrontCrossSection(canvas, mode = 'both', stage = 0.5, elap
     ctx.fillStyle = '#93c5fd'; ctx.fillText('鋒前寬廣連續性降雨', fx + pw * 0.22, groundY + 12);
   } else {
     // Full Extratropical Cyclone West->East Cross-Section (Cold Front catching Warm Front as stage evolves!)
-    const coldX = padL + pw * (0.24 + stage * 0.28);
-    const warmX = padL + pw * (0.68 - stage * 0.12);
-    const closed = coldX >= warmX - 8;
+    // Cold front closes the gap to the warm front exactly at OCCLUSION_STAGE (independent of panel width),
+    // then the occlusion point drifts slightly east while the warm sector is lifted off the ground.
+    const MEET = 0.58;
+    const approach = Math.min(1, stage / OCCLUSION_STAGE);
+    const occFrac = Math.max(0, (stage - OCCLUSION_STAGE) / (1 - OCCLUSION_STAGE));
+    const closed = stage >= OCCLUSION_STAGE;
+    const coldX = padL + pw * (closed ? MEET + occFrac * 0.05 : 0.24 + (MEET - 0.24) * approach);
+    const warmX = padL + pw * (closed ? MEET + occFrac * 0.05 : 0.68 - (0.68 - MEET) * approach);
 
     // Western Cold Air
     ctx.fillStyle = 'rgba(56, 189, 248, 0.30)';
@@ -482,7 +493,7 @@ export function renderFrontCrossSection(canvas, mode = 'both', stage = 0.5, elap
     ctx.fill();
 
     // Warm Sector (lifted completely off ground when occluded!)
-    const liftY = closed ? groundY - (stage - 0.72) * ph * 1.15 : groundY;
+    const liftY = closed ? groundY - (0.06 + 0.26 * occFrac) * ph : groundY;
     ctx.fillStyle = 'rgba(251, 113, 133, 0.22)';
     ctx.beginPath();
     ctx.moveTo(coldX, liftY);

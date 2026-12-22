@@ -85,10 +85,12 @@ const WIND_STOPS = [
   [0.72, 252, 132,  64],
   [1.00, 244,  78, 168],
 ];
+const WIND_LUT = Array.from({ length: 256 }, (_, k) => sampleStops(WIND_STOPS, k / 255));
+
 
 export const COLORMAPS = {
   t2m: {
-    label: '地表氣溫 (2m)',
+    label: '近地面氣溫（約離地 40 m）',
     unit: '°C',
     min: -40,
     max: 40,
@@ -139,7 +141,12 @@ export const COLORMAPS = {
     max: 60,
     ticks: [0, 15, 30, 45, 60],
     stops: WIND_STOPS,
-    sample(v, maxSpd = 60) { return sampleStops(WIND_STOPS, v / maxSpd); },
+    // Called for every wind particle every frame: use a 256-step lookup table (read-only entries)
+    sample(v, maxSpd = 60) {
+      const t = v / maxSpd;
+      const k = t <= 0 ? 0 : t >= 1 ? 255 : Math.round(t * 255);
+      return WIND_LUT[k];
+    },
   },
 };
 

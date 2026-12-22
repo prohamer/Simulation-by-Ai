@@ -113,7 +113,7 @@ class WindStreamLayer {
     let vPtr = 0;
 
     for (let i = 0; i < this.count; i++) {
-      this.pAge[i] += 1;
+      this.pAge[i] += Math.min(dt, 0.05) * 60; // lifetime in 60 Hz frames, independent of refresh rate
       if (this.pAge[i] > this.pMaxAge[i]) {
         this._respawn(i, false);
       }
@@ -171,7 +171,15 @@ class WindStreamLayer {
       // Speed-weighted visibility so real calm zones (< 3 m/s at surface) fade naturally
       const calmRef = level === 250 ? 12.0 : level === 500 ? 7.5 : 4.2;
       const spdT = Math.max(0, Math.min(1, (spd - 0.5) / calmRef));
-      const speedAlpha = 0.14 + 0.86 * (spdT * spdT * (3 - 2 * spdT));
+      let speedAlpha = 0.14 + 0.86 * (spdT * spdT * (3 - 2 * spdT));
+      // Where the ground is higher than this pressure level (Tibet, Andes, Greenland, Antarctica) the
+      // reanalysis wind is extrapolated below ground, not real: fade those particles out.
+      if (level >= 850) {
+        const elev = snap.sample('elev', this.pLat[i], this.pLon[i]);
+        const z0 = level === 1000 ? 1000 : 1500; // m: start fading
+        const z1 = level === 1000 ? 1600 : 2200; // m: fully faded
+        if (elev > z0) speedAlpha *= Math.max(0.06, 1 - (elev - z0) / (z1 - z0));
+      }
 
       // Fade in & fade out over particle lifetime
       const ageFrac = this.pAge[i] / this.pMaxAge[i];
@@ -259,12 +267,14 @@ class OceanCurrentLayer {
 
     const totalVerts = count * trailLen * 2;
     this.positions = new Float32Array(totalVerts * 3);
-    this.colors = new Float32Array(totalVerts * 3);
+    // RGBA vertex colours: the trail fades through real alpha. (Multiplying RGB toward black only
+    // looks transparent with additive blending; with normal blending it drew black tails.)
+    this.colors = new Float32Array(totalVerts * 4);
     this.history = new Float32Array(count * (trailLen + 1) * 3);
 
     this.geometry = new THREE.BufferGeometry();
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
-    this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
+    this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 4));
 
     this.material = new THREE.LineBasicMaterial({
       vertexColors: true,
@@ -311,10 +321,19 @@ class OceanCurrentLayer {
     if (!snap || !snap.sampleCurrent) return;
     const advectScale = 1.65 * speedScale * Math.min(dt, 0.05) * 60;
     const stride = (this.trailLen + 1) * 3;
-    let vPtr = 0;
+    let vPtr = 0; // position index (3 floats per vertex)
+    let cPtr = 0; // colour index (4 floats per vertex)
+    const hideTrail = () => {
+      // Respawned particle: make its whole trail fully transparent this frame
+      for (let k = 0; k < this.trailLen * 2; k++) {
+        this.colors[cPtr + 3] = 0;
+        cPtr += 4;
+        vPtr += 3;
+      }
+    };
 
     for (let i = 0; i < this.count; i++) {
-      this.pAge[i] += 1;
+      this.pAge[i] += Math.min(dt, 0.05) * 60; // lifetime in 60 Hz frames, independent of refresh rate
       if (this.pAge[i] > this.pMaxAge[i]) {
         this._respawn(i, snap, false);
       }
@@ -326,10 +345,7 @@ class OceanCurrentLayer {
 
       if (!Number.isFinite(spd) || spd < 0.02 || !snap.isOcean(lat, lon)) {
         this._respawn(i, snap, false);
-        for (let k = 0; k < this.trailLen * 2; k++) {
-          this.colors[vPtr] = 0; this.colors[vPtr + 1] = 0; this.colors[vPtr + 2] = 0;
-          vPtr += 3;
-        }
+        hideTrail();
         continue;
       }
 
@@ -346,10 +362,7 @@ class OceanCurrentLayer {
 
       if (hitLand || !Number.isFinite(nxt.u)) {
         this._respawn(i, snap, false);
-        for (let k = 0; k < this.trailLen * 2; k++) {
-          this.colors[vPtr] = 0; this.colors[vPtr + 1] = 0; this.colors[vPtr + 2] = 0;
-          vPtr += 3;
-        }
+        hideTrail();
         continue;
       } else {
         if (nLon > 180) nLon -= 360;
@@ -386,18 +399,22 @@ class OceanCurrentLayer {
         this.positions[vPtr] = this.history[p0];
         this.positions[vPtr + 1] = this.history[p0 + 1];
         this.positions[vPtr + 2] = this.history[p0 + 2];
-        this.colors[vPtr] = cr * a0;
-        this.colors[vPtr + 1] = cg * a0;
-        this.colors[vPtr + 2] = cb * a0;
+        this.colors[cPtr] = cr;
+        this.colors[cPtr + 1] = cg;
+        this.colors[cPtr + 2] = cb;
+        this.colors[cPtr + 3] = Math.min(1, a0);
         vPtr += 3;
+        cPtr += 4;
 
         this.positions[vPtr] = this.history[p1];
         this.positions[vPtr + 1] = this.history[p1 + 1];
         this.positions[vPtr + 2] = this.history[p1 + 2];
-        this.colors[vPtr] = cr * a1;
-        this.colors[vPtr + 1] = cg * a1;
-        this.colors[vPtr + 2] = cb * a1;
+        this.colors[cPtr] = cr;
+        this.colors[cPtr + 1] = cg;
+        this.colors[cPtr + 2] = cb;
+        this.colors[cPtr + 3] = Math.min(1, a1);
         vPtr += 3;
+        cPtr += 4;
       }
     }
 
@@ -522,6 +539,7 @@ export class Globe3D {
       uDataTex: { value: this.surfaceDataTex },
       uPrecipTex: { value: this.precipTex },
       uDataOpacity: { value: 0.0 },
+      uDataOceanOnly: { value: 0.0 }, // 1 = mask data layer to ocean (SST: OISST land values are fill)
       uPrecipOpacity: { value: 0.0 },
       uTerrainScale: { value: 0.025 },
       uOceanMode: { value: 0.0 }, // 0 = water, 1 = bathymetry (drained), 2 = dark matte
@@ -570,6 +588,7 @@ export class Globe3D {
         uniform sampler2D uDataTex;
         uniform sampler2D uPrecipTex;
         uniform float uDataOpacity;
+        uniform float uDataOceanOnly;
         uniform float uPrecipOpacity;
         uniform float uTerrainScale;
         uniform float uOceanMode;
@@ -632,13 +651,17 @@ export class Globe3D {
           vec3 baseCol = mix(landCol, oceanCol, isOcean);
 
           // Blend climate data overlay (T2m / SST / Anomaly / Precip)
-          vec4 dataSample = texture2D(uDataTex, vUv);
-          float dataBlend = dataSample.a * uDataOpacity;
+          // The 144x73 data grid has its first/last points ON lon -180 and the poles, while texel centres
+          // sit half a texel inside: remap the sphere UV so each grid point lands at its true lat/lon
+          // (otherwise the overlay is shifted ~1.25° east and squeezed ~1.2° toward the equator).
+          vec2 gridUv = vec2(vUv.x + 0.5 / 144.0, 0.5 / 73.0 + vUv.y * (72.0 / 73.0));
+          vec4 dataSample = texture2D(uDataTex, gridUv);
+          float dataBlend = dataSample.a * uDataOpacity * mix(1.0, isOcean, uDataOceanOnly);
           vec3 col = mix(baseCol, dataSample.rgb, dataBlend);
 
           // Optional precipitation rain-band glow overlay
           if (uPrecipOpacity > 0.01) {
-            vec4 pr = texture2D(uPrecipTex, vUv);
+            vec4 pr = texture2D(uPrecipTex, gridUv);
             col = mix(col, pr.rgb, pr.a * uPrecipOpacity);
           }
 
@@ -764,7 +787,9 @@ export class Globe3D {
         }
 
         void main() {
-          float cov = texture2D(uCloudTex, vUv).r; // 0..1 real NCEP cloud fraction
+          // Same grid-point remap as the surface data texture (144x73 grid incl. poles and lon -180)
+          vec2 gridUv = vec2(vUv.x + 0.5 / 144.0, 0.5 / 73.0 + vUv.y * (72.0 / 73.0));
+          float cov = texture2D(uCloudTex, gridUv).r; // 0..1 real NCEP cloud fraction
           // Subtle animated wispy texture modulated by real coverage
           vec2 np = vec2(vUv.x * 24.0 - uTime * 0.04, vUv.y * 12.0);
           float wisp = fbm(np);
@@ -1039,29 +1064,35 @@ export class Globe3D {
     } else {
       const arr = snap.fields[mode];
       this.earthUniforms.uDataOpacity.value = state.surfaceOpacity;
-      for (let j = 0; j < NLAT; j++) {
-        const row = j * NLON;
-        for (let x = 0; x < NLON; x++) {
-          const i = (x + 72) % NLON; // shift lon 0..360 -> -180..180
-          const v = arr[row + i];
-          const off = (j * NLON + x) * 4;
-          if (Number.isNaN(v)) {
-            buf[off] = 0; buf[off + 1] = 0; buf[off + 2] = 0; buf[off + 3] = 0;
-          } else {
-            const rgb = cm.sample(v);
-            buf[off] = rgb[0];
-            buf[off + 1] = rgb[1];
-            buf[off + 2] = rgb[2];
-            buf[off + 3] = 255;
+      this.earthUniforms.uDataOceanOnly.value = mode === 'sst' ? 1.0 : 0.0;
+      const texKey = `${snap.id}|${mode}`;
+      if (texKey !== this._surfaceTexKey) {
+        this._surfaceTexKey = texKey;
+        for (let j = 0; j < NLAT; j++) {
+          const row = j * NLON;
+          for (let x = 0; x < NLON; x++) {
+            const i = (x + 72) % NLON; // shift lon 0..360 -> -180..180
+            const v = arr[row + i];
+            const off = (j * NLON + x) * 4;
+            if (Number.isNaN(v)) {
+              buf[off] = 0; buf[off + 1] = 0; buf[off + 2] = 0; buf[off + 3] = 0;
+            } else {
+              const rgb = cm.sample(v);
+              buf[off] = rgb[0];
+              buf[off + 1] = rgb[1];
+              buf[off + 2] = rgb[2];
+              buf[off + 3] = 255;
+            }
           }
         }
+        this.surfaceDataTex.needsUpdate = true;
       }
-      this.surfaceDataTex.needsUpdate = true;
     }
 
     // 2. Precipitation highlight overlay
     this.earthUniforms.uPrecipOpacity.value = state.showPrecipOverlay ? 0.65 : 0.0;
-    if (state.showPrecipOverlay) {
+    if (state.showPrecipOverlay && this._precipTexKey !== snap.id) {
+      this._precipTexKey = snap.id;
       const pArr = snap.fields.precip;
       const pBuf = this.precipBuf;
       for (let j = 0; j < NLAT; j++) {
@@ -1087,7 +1118,8 @@ export class Globe3D {
     // 3. Cloud cover texture (soften gently when 360° translucent cell shells are ON)
     this.cloudMesh.visible = state.showClouds;
     this.cloudUniforms.uOpacity.value = state.showCellShells ? state.cloudOpacity * 0.42 : state.cloudOpacity;
-    if (state.showClouds) {
+    if (state.showClouds && this._cloudTexKey !== snap.id) {
+      this._cloudTexKey = snap.id;
       const cArr = snap.fields.cloud;
       const cBuf = this.cloudDataBuf;
       for (let j = 0; j < NLAT; j++) {

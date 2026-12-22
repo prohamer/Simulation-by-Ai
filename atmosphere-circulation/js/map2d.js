@@ -136,10 +136,22 @@ export class Map2DView {
   }
 
   _buildStaticBase(snap, state, W, H) {
-    const cache = document.createElement('canvas');
-    cache.width = W;
-    cache.height = H;
+    // Reuse one offscreen canvas instead of allocating a full-size canvas on every rebuild
+    if (!this._staticCanvas) this._staticCanvas = document.createElement('canvas');
+    const cache = this._staticCanvas;
+    if (cache.width !== W || cache.height !== H) {
+      cache.width = W;
+      cache.height = H;
+    }
     const ctx = cache.getContext('2d');
+    if (typeof ctx.reset === 'function') {
+      ctx.reset();
+    } else {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.clearRect(0, 0, W, H);
+    }
     const b = this._bounds;
 
     // 1. Background fill & NASA Blue Marble satellite base (when natural mode & not aquaplanet)
@@ -150,7 +162,8 @@ export class Map2DView {
     const cm = COLORMAPS[mode];
     const hasData = mode !== 'natural' && Boolean(cm);
 
-    if (!hasData && !state.aquaplanet && this.dataEngine.satImg) {
+    // SST is ocean-only, so keep the satellite base map visible on land underneath it
+    if ((!hasData || mode === 'sst') && !state.aquaplanet && this.dataEngine.satImg) {
       // Draw NASA Blue Marble satellite imagery projected cleanly onto [b.lonMin..b.lonMax, b.latMin..b.latMax]
       const img = this.dataEngine.satImg;
       const iw = img.width;
@@ -205,12 +218,23 @@ export class Map2DView {
           const off = (y * ow + x) * 4;
           let r = 0, g = 0, bl = 0, a = 0;
 
-          if (hasData) {
+          // SST over land is OISST interpolation fill: weight alpha by the ocean fraction of this pixel
+          // (2x2 sub-samples of the 0.5° land/sea mask) so land shows the base map and coasts stay smooth
+          let oceanFrac = 1;
+          if (hasData && mode === 'sst' && !state.aquaplanet) {
+            const dLat = (b.latMax - b.latMin) / oh / 4;
+            const dLon = (b.lonMax - b.lonMin) / ow / 4;
+            oceanFrac = ((snap.isOcean(lat - dLat, lon - dLon) ? 1 : 0) + (snap.isOcean(lat - dLat, lon + dLon) ? 1 : 0)
+              + (snap.isOcean(lat + dLat, lon - dLon) ? 1 : 0) + (snap.isOcean(lat + dLat, lon + dLon) ? 1 : 0)) / 4;
+          }
+          if (hasData && oceanFrac === 0) {
+            // pure land pixel under SST: leave transparent
+          } else if (hasData) {
             const v = snap.sample(mode, lat, lon);
             if (!Number.isNaN(v)) {
               const rgb = cm.sample(v);
               r = rgb[0]; g = rgb[1]; bl = rgb[2];
-              a = Math.round(state.surfaceOpacity * 255);
+              a = Math.round(state.surfaceOpacity * 255 * oceanFrac);
             } else {
               r = 34; g = 46; bl = 58; a = 245;
             }
@@ -381,10 +405,18 @@ export class Map2DView {
       const centers = state.showLabels ? detectPressureCenters(snap.fields.slp) : [];
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      // Simple collision avoidance: centers arrive strongest-first, skip any label that would overlap
+      const placed = [];
       for (const ct of centers) {
         if (ct.lat < b.latMin + 2 || ct.lat > b.latMax - 2) continue;
         const [x, y] = this._proj(ct.lon, ct.lat, W, H);
         if (x < 18 || x > W - 18) continue;
+        ctx.font = '700 11px "Noto Sans TC", sans-serif';
+        const subW = ctx.measureText(`${ct.name ? ct.name + ' ' : ''}${Math.round(ct.value)}`).width;
+        const halfW = Math.max(14, subW / 2) + 3;
+        const box = { x0: x - halfW, x1: x + halfW, y0: y - 19, y1: y + 20 };
+        if (placed.some((p) => box.x0 < p.x1 && box.x1 > p.x0 && box.y0 < p.y1 && box.y1 > p.y0)) continue;
+        placed.push(box);
         const col = ct.type === 'H' ? '#38bdf8' : '#fb7185';
         ctx.font = '900 21px system-ui, sans-serif';
         ctx.lineWidth = 4;
@@ -604,7 +636,10 @@ export class Map2DView {
         // Shaft points TOWARD where wind comes FROM
         const ang = Math.atan2(v, -u); // canvas Y is down: +v (north) is -y, so vector from-which is (-u, +v)
         const shaftLen = isZoomed ? 20 : 16;
-        const side = lat >= 0 ? -1 : 1; // NH barbs on left of shaft facing wind
+        // WMO convention: NH feathers point toward low pressure, i.e. on the right of the shaft when
+        // looking from the station out along the shaft (a westerly gets feathers on its north side).
+        // In the rotated frame local +y is that right-hand side; SH is mirrored.
+        const side = lat >= 0 ? 1 : -1;
 
         ctx.save();
         ctx.translate(x, y);
@@ -720,8 +755,12 @@ export class Map2DView {
     if (!W || !H || !snap) return;
 
     const key = [
+      state.ensoMode || 'off', // ENSO events share every other key value, so they must be part of the key
+      // Snapshot id: rebuild only when the data actually changed (during playback the snapshot
+      // refreshes at ~15 Hz, while monthFloat changes every frame)
+      snap.id,
       state.dataMode,
-      state.dataMode === 'case' ? state.activeCaseId : state.monthFloat.toFixed(2),
+      state.dataMode === 'case' ? state.activeCaseId : '',
       state.surfaceLayer,
       state.oceanMode,
       state.surfaceOpacity.toFixed(2),
@@ -833,7 +872,7 @@ export class Map2DView {
       ctx.lineCap = 'round';
 
       for (let i = 0; i < this.pCount; i++) {
-        this.pAge[i] += 1;
+        this.pAge[i] += Math.min(dt, 0.05) * 60; // lifetime in 60 Hz frames, independent of refresh rate
         if (this.pAge[i] > 58) this._respawn(i, false);
 
         const lat = this.pLat[i];
@@ -866,7 +905,14 @@ export class Map2DView {
           const rgb = COLORMAPS.wind.sample(spd, maxSpd);
           const calmRef = lv === 250 ? 12.0 : lv === 500 ? 7.5 : 4.2;
           const spdT = Math.max(0, Math.min(1, (spd - 0.5) / calmRef));
-          const speedAlpha = 0.16 + 0.84 * (spdT * spdT * (3 - 2 * spdT));
+          let speedAlpha = 0.16 + 0.84 * (spdT * spdT * (3 - 2 * spdT));
+          // Ground above this pressure level (Tibet, Andes...): reanalysis wind is extrapolated, fade it
+          if (lv >= 850) {
+            const elev = snap.sample('elev', nLat, nLon);
+            const z0 = lv === 1000 ? 1000 : 1500;
+            const z1 = lv === 1000 ? 1600 : 2200;
+            if (elev > z0) speedAlpha *= Math.max(0.06, 1 - (elev - z0) / (z1 - z0));
+          }
           const alpha = Math.min(0.88, (this.pAge[i] < 8 ? this.pAge[i] / 8 : this.pAge[i] > 48 ? (58 - this.pAge[i]) / 10 : 1) * 0.85 * speedAlpha);
           ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(2)})`;
           ctx.beginPath();

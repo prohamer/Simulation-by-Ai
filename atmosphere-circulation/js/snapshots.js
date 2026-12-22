@@ -11,6 +11,25 @@ const ALLOWED_STATE_KEYS = Object.keys(defaultState).filter(
   (k) => k !== 'playing' && k !== 'sidebarOpen'
 );
 
+// Allowed values for enumerated settings (checked on snapshot import)
+const ENUM_VALUES = {
+  eduLevel: ['junior', 'senior'],
+  viewMode: ['3d', '2d', 'compare'],
+  map2dRegion: ['global', 'eastAsia'],
+  compareMode: ['jan_jul', 'rot_on_off', 'real_aqua', 'enso_compare'],
+  dataMode: ['monthly', 'case'],
+  activeCaseId: ['cold_surge', 'meiyu', 'pacific_high', 'typhoon'],
+  surfaceLayer: ['natural', 't2m', 'sst', 'anomaly', 'precip'],
+  oceanMode: ['water', 'bathymetry', 'dark'],
+  windLevel: [1000, 850, 500, 250],
+  cellMeridianMode: ['pacWest', 'eastAsia', 'pacific', 'atlantic', 'quad', 'custom'],
+  crossSectionMode: ['zonal', 'sector'],
+  frontSectionMode: ['both', 'cold', 'warm', 'occluded'],
+  ensoMode: ['off', 'normal', 'el_nino', 'la_nina'],
+  theme: ['dark', 'light'],
+  probeChartTab: ['annual', 'sounding'],
+};
+
 export class SnapshotManager {
   constructor() {
     this.snapshots = this._loadFromStorage();
@@ -41,10 +60,17 @@ export class SnapshotManager {
     for (const key of ALLOWED_STATE_KEYS) {
       if (key in rawState) {
         const val = rawState[key];
-        // Basic type compatibility check against defaultState
-        if (val === null || typeof val === typeof defaultState[key] || defaultState[key] === null) {
-          clean[key] = val;
+        const def = defaultState[key];
+        // null is only valid where the default itself is null (e.g. activeCaseId, probePoint)
+        if (val === null) {
+          if (def === null) clean[key] = val;
+          continue;
         }
+        if (def !== null && typeof val !== typeof def) continue;
+        if (typeof val === 'number' && !Number.isFinite(val)) continue;
+        // Enumerated settings must be one of the known values, or the UI would crash on lookup
+        if (ENUM_VALUES[key] && !ENUM_VALUES[key].includes(val)) continue;
+        clean[key] = val;
       }
     }
     return clean;

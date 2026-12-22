@@ -256,7 +256,8 @@ export function renderProbeChart(canvas, tab, annualSeries, verticalProfile, act
 
     // Active month marker line
     const am = ((activeMonthFloat % 12) + 12) % 12;
-    const ax = pad.l + (am / 11) * pw;
+    // Points sit at Jan..Dec (0..11); between Dec and Jan (11..12) keep the marker on the December edge
+    const ax = pad.l + (Math.min(am, 11) / 11) * pw;
     ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
     ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(ax, pad.t); ctx.lineTo(ax, pad.t + ph); ctx.stroke();

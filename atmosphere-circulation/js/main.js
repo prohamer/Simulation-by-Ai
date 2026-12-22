@@ -70,11 +70,25 @@ async function bootstrap() {
   // Sync pipeline
   let activeSnap = null;
   let lastDataSyncTime = 0;
+  // The 3D overlays are only rebuilt while the globe is on screen; other views mark them stale
+  let globeStale = true;
+  // Compare-view snapshots are recomputed only when state changes or on the playback data tick
+  let compareSnaps = null;
+
+  const syncGlobe = (state) => {
+    if (state.viewMode === '3d') {
+      globe3d.syncData(activeSnap, state);
+      globeStale = false;
+    } else {
+      globeStale = true;
+    }
+  };
 
   const syncAll = (state, changedKeys = null) => {
     activeSnap = engine.getSnapshot(state);
     map2d.setRegion(state.map2dRegion);
-    globe3d.syncData(activeSnap, state);
+    syncGlobe(state);
+    compareSnaps = null;
     ui.syncUI(state, activeSnap);
 
     if (changedKeys && (changedKeys.includes('viewMode') || changedKeys.includes('sidebarOpen'))) {
@@ -117,6 +131,8 @@ async function bootstrap() {
       // Sync sketch theme when user toggles dark/light
       store.subscribe((s, changed) => {
         if (changed.includes('theme') && sketch) {
+          // SketchLayer has no theme setter: switch its toolbar palette class directly
+          document.querySelector('.sk-root')?.classList.toggle('sk-light', s.theme === 'light');
           sketch.redraw();
         }
       });
@@ -147,21 +163,28 @@ async function bootstrap() {
       if (now - lastDataSyncTime > 65) {
         lastDataSyncTime = now;
         activeSnap = engine.getSnapshot(state);
-        globe3d.syncData(activeSnap, state);
+        syncGlobe(state);
+        compareSnaps = null;
         ui.syncUI(state, activeSnap);
       }
     }
 
     if (state.viewMode === '3d') {
+      if (globeStale) syncGlobe(state);
       globe3d.renderFrame(activeSnap, state, dt, elapsed);
     } else if (state.viewMode === '2d') {
       map2d.renderFrame(activeSnap, state, dt);
     } else if (state.viewMode === 'compare') {
-      const { leftState, rightState } = buildCompareStates(state);
-      const snapL = engine.getSnapshot(leftState);
-      const snapR = engine.getSnapshot(rightState);
-      compareLeft.renderFrame(snapL, leftState, dt);
-      compareRight.renderFrame(snapR, rightState, dt);
+      if (!compareSnaps) {
+        const { leftState, rightState } = buildCompareStates(state);
+        compareSnaps = {
+          leftState, rightState,
+          snapL: engine.getSnapshot(leftState),
+          snapR: engine.getSnapshot(rightState),
+        };
+      }
+      compareLeft.renderFrame(compareSnaps.snapL, compareSnaps.leftState, dt);
+      compareRight.renderFrame(compareSnaps.snapR, compareSnaps.rightState, dt);
     }
 
     // Animate D1 Front Cross-Section or D2 Walker/Thermocline Section when open
@@ -181,7 +204,7 @@ async function bootstrap() {
       );
     }
 
-    if (sketch) sketch.redraw();
+    // (The whiteboard schedules its own repaints on input, resize and laser fade; no per-frame redraw.)
   }
 
   requestAnimationFrame(frame);

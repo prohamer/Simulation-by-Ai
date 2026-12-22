@@ -13,6 +13,7 @@ import { COLORMAPS, renderColorbarGradient } from './colormaps.js';
 import { formatWindDir } from './data-loader.js';
 import { renderCrossSectionChart, renderProbeChart } from './charts.js';
 import { SnapshotManager } from './snapshots.js';
+import { OCCLUSION_STAGE } from './cyclone-fronts.js';
 
 export class UIController {
   constructor(dataEngine, { onCameraPreset, onRecenterGlobe, onGetCameraView, onSetCameraView, onResizeViews }) {
@@ -238,7 +239,8 @@ export class UIController {
     // Timeline Controls
     document.getElementById('btn-play-season')?.addEventListener('click', () => {
       const s = store.get();
-      store.set({ dataMode: 'monthly', activeCaseId: null, playing: !s.playing });
+      // Timeline controls always leave ENSO mode, otherwise the December ENSO snapshot hides the month change
+      store.set({ dataMode: 'monthly', activeCaseId: null, ensoMode: 'off', playing: !s.playing });
     });
 
     const sliderMonth = document.getElementById('slider-month');
@@ -246,6 +248,7 @@ export class UIController {
       store.set({
         dataMode: 'monthly',
         activeCaseId: null,
+        ensoMode: 'off',
         playing: false,
         monthFloat: parseFloat(sliderMonth.value),
       });
@@ -256,6 +259,7 @@ export class UIController {
         store.set({
           dataMode: 'monthly',
           activeCaseId: null,
+          ensoMode: 'off',
           playing: false,
           monthFloat: parseFloat(btn.dataset.month),
         });
@@ -270,6 +274,7 @@ export class UIController {
         store.set({
           dataMode: 'case',
           activeCaseId: cid,
+          ensoMode: 'off',
           playing: false,
           showSurfaceIsobars: true,
           showHgt500: true,
@@ -652,6 +657,7 @@ export class UIController {
 
     document.body.classList.toggle('edu-junior', state.eduLevel === 'junior');
     document.body.classList.toggle('view-compare', state.viewMode === 'compare');
+    document.body.classList.toggle('view-2d', state.viewMode === '2d');
     document.body.classList.toggle('has-probe', Boolean(state.probePoint) && state.viewMode !== 'compare');
     document.body.classList.toggle('has-cs', Boolean(state.showCrossSection) && state.viewMode !== 'compare');
     document.querySelectorAll('.edu-btn').forEach((b) => b.classList.toggle('active', b.dataset.edu === state.eduLevel));
@@ -723,11 +729,17 @@ export class UIController {
     const playBtn = document.getElementById('btn-play-season');
     if (playBtn) playBtn.textContent = state.playing ? '❚❚' : '▶';
     const sliderMonth = document.getElementById('slider-month');
-    if (sliderMonth) sliderMonth.value = String(state.monthFloat);
+    const ensoOn = state.ensoMode && state.ensoMode !== 'off';
+    if (sliderMonth) {
+      sliderMonth.value = String(state.monthFloat);
+      // ENSO shows fixed December fields: dim the month slider so it doesn't look active
+      sliderMonth.style.opacity = ensoOn ? '0.4' : '';
+      sliderMonth.title = ensoOn ? 'ENSO 專題固定顯示 12 月資料；拖曳月份會離開 ENSO 專題' : '';
+    }
 
     const activeMonthInt = Math.floor(((state.monthFloat % 12) + 12) % 12);
     document.querySelectorAll('.season-btn').forEach((b) => {
-      b.classList.toggle('active', state.dataMode === 'monthly' && parseInt(b.dataset.month, 10) === activeMonthInt);
+      b.classList.toggle('active', !ensoOn && state.dataMode === 'monthly' && parseInt(b.dataset.month, 10) === activeMonthInt);
     });
     document.querySelectorAll('.case-btn[data-case]').forEach((b) => {
       b.classList.toggle('active', state.dataMode === 'case' && b.dataset.case === state.activeCaseId);
@@ -866,7 +878,7 @@ export class UIController {
     const showFrontPanel = state.showCyclone3D && state.viewMode !== 'compare';
     frontPanel?.classList.toggle('hidden', !showFrontPanel);
     const stageVal = state.cycloneStage ?? 0.5;
-    const stageLbl = stageVal < 0.25 ? '初生波動期' : stageVal < 0.68 ? '成熟期（冷暖鋒分明）' : '囚錮期（冷鋒追上暖鋒）';
+    const stageLbl = stageVal < 0.25 ? '初生波動期' : stageVal < OCCLUSION_STAGE ? '成熟期（冷暖鋒分明）' : '囚錮期（冷鋒追上暖鋒）';
     const vSt1 = document.getElementById('val-cyclone-stage');
     const vSt2 = document.getElementById('val-cyclone-stage-side');
     if (vSt1) vSt1.textContent = stageLbl;
@@ -1029,10 +1041,13 @@ export class UIController {
     const elev = Math.max(0, Math.round(snap.sample('elev', lat, lon) || 0));
 
     document.getElementById('probe-title').textContent = label ? `📍 ${label} 大氣探測` : '📍 全球大氣探測儀';
-    document.getElementById('probe-coords').textContent = `${latStr}, ${lonStr}・約海拔 ${elev} m`;
+    // Experiments (no rotation / aquaplanet) are idealised models, not observations: say so on the card
+    const isExperiment = !state.earthRotation || state.aquaplanet;
+    document.getElementById('probe-coords').textContent = `${latStr}, ${lonStr}・約海拔 ${elev} m`
+      + (isExperiment ? '・⚗️ 理想化實驗模型數值（全年曲線仍為真實地球資料）' : '');
 
     const t2m = snap.sample('t2m', lat, lon);
-    const sst = snap.sample('sst', lat, lon);
+    const sst = snap.sampleSST(lat, lon);
     const slp = snap.sample('slp', lat, lon);
     const h500 = snap.sample('hgt500', lat, lon);
     const om = snap.sample('omega500', lat, lon);
@@ -1054,7 +1069,7 @@ export class UIController {
 
     const metricsEl = document.getElementById('probe-metrics');
     metricsEl.innerHTML = `
-      <div class="metric-box"><label>地表氣溫 T2m</label><strong>${t2m.toFixed(1)} °C</strong></div>
+      <div class="metric-box"><label>近地面氣溫</label><strong>${t2m.toFixed(1)} °C</strong></div>
       <div class="metric-box"><label>海表溫度 SST</label><strong>${Number.isNaN(sst) ? '陸地' : sst.toFixed(1) + ' °C'}</strong></div>
       <div class="metric-box"><label>海平面氣壓</label><strong>${slp.toFixed(1)} hPa</strong></div>
       <div class="metric-box"><label>${lv} hPa 風場</label><strong>${spd.toFixed(1)} m/s ${formatWindDir(dir)}</strong></div>

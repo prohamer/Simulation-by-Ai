@@ -244,8 +244,10 @@ export function renderWalkerOceanSection(canvas, mode = 'normal', elapsed = 0) {
   const depthH = botY - seaY;
   let thermoWest, thermoEast, warmEnd;
   if (mode === 'el_nino') {
-    thermoWest = seaY + depthH * 0.44;
-    thermoEast = seaY + depthH * 0.56; // Flat / deepened in East Pacific!
+    // El Niño: the thermocline flattens (shoals in the west, deepens in the east) but does not
+    // reverse its tilt, so keep the west marginally deeper than the east
+    thermoWest = seaY + depthH * 0.52;
+    thermoEast = seaY + depthH * 0.47;
     warmEnd = 0.96;
   } else if (mode === 'la_nina') {
     thermoWest = seaY + depthH * 0.80; // Very deep warm pool in West
