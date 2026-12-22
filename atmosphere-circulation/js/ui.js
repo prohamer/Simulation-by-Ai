@@ -349,6 +349,10 @@ export class UIController {
     document.getElementById('chk-cell-shells')?.addEventListener('change', (e) => {
       store.set({ showCellShells: e.target.checked });
     });
+    document.getElementById('chk-shell-agree')?.addEventListener('change', (e) => {
+      // The agreement mode works on the shells, so turning it on also shows them
+      store.set(e.target.checked ? { shellAgreement: true, showCellShells: true } : { shellAgreement: false });
+    });
     document.querySelectorAll('#cell-meridian-group .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.meridian;
@@ -358,6 +362,9 @@ export class UIController {
     });
     document.getElementById('slider-meridian')?.addEventListener('input', (e) => {
       store.set({ cellMeridianMode: 'custom', cellCustomLon: parseInt(e.target.value, 10) });
+    });
+    document.getElementById('chk-pressure-systems')?.addEventListener('change', (e) => {
+      store.set({ showPressureSystems: e.target.checked });
     });
     document.getElementById('chk-vertical')?.addEventListener('change', (e) => {
       store.set({ showVerticalFlow: e.target.checked });
@@ -760,7 +767,11 @@ export class UIController {
     this._setChecked('chk-monsoon', state.showMonsoonOverlay);
     this._setChecked('chk-cells', state.showThreeCells);
     this._setChecked('chk-cell-shells', state.showCellShells);
+    this._setChecked('chk-shell-agree', state.shellAgreement);
+    document.getElementById('shell-agree-legend')?.classList.toggle('hidden', !(state.shellAgreement && state.showCellShells));
     this._setChecked('chk-vertical', state.showVerticalFlow);
+    this._setChecked('chk-pressure-systems', state.showPressureSystems);
+    document.getElementById('pressure-systems-legend')?.classList.toggle('hidden', !state.showPressureSystems);
     this._setChecked('chk-cross-section', state.showCrossSection);
     this._setChecked('chk-clouds', state.showClouds);
     this._setChecked('chk-precip-overlay', state.showPrecipOverlay);
@@ -966,7 +977,12 @@ export class UIController {
       pills.push('<span class="hud-pill warn">實驗：均質水球地球</span>');
     }
     if (state.showCellShells) {
-      pills.push('<span class="hud-pill accent">360° 半透明三胞環流殼</span>');
+      pills.push(state.shellAgreement
+        ? '<span class="hud-pill accent">三胞環流殼・對照真實垂直氣流</span>'
+        : '<span class="hud-pill accent">360° 半透明三胞環流殼</span>');
+    }
+    if (state.showPressureSystems) {
+      pills.push('<span class="hud-pill accent">高低壓局部環流（真實資料）</span>');
     }
     if (state.showOceanCurrents) {
       pills.push('<span class="hud-pill accent">表層洋流（NOAA GODAS）</span>');

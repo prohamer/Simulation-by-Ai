@@ -10,6 +10,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { extractContours, detectPressureCenters, detectTroughsAndRidges } from './contour.js';
 import { Cyclone3DModel } from './cyclone-fronts.js';
 import { Walker3DModel } from './enso-walker.js';
+import { PressureSystemsLayer } from './pressure-systems.js';
 
 function latLonToVec3(lat, lon, r = 1.0) {
   const theta = ((90 - lat) * Math.PI) / 180;
@@ -135,8 +136,10 @@ export class GlobeOverlays {
     this.monsoonGroup = new THREE.Group();
     this.secondaryCurrentsGroup = new THREE.Group();
     this.synopticGroup = new THREE.Group();
+    this.pressureGroup = new THREE.Group(); // local high/low circulation (real data)
 
-    globeGroup.add(this.cellsGroup, this.shellsGroup, this.verticalGroup, this.monsoonGroup, this.secondaryCurrentsGroup, this.synopticGroup);
+    globeGroup.add(this.cellsGroup, this.shellsGroup, this.verticalGroup, this.monsoonGroup, this.secondaryCurrentsGroup, this.synopticGroup, this.pressureGroup);
+    this.pressureSystems = new PressureSystemsLayer(this.pressureGroup);
 
     // Phase D1 & D2 Dedicated 3D Models
     this.cyclone3d = new Cyclone3DModel(globeGroup);
@@ -146,7 +149,11 @@ export class GlobeOverlays {
     this._cellAnimItems = []; // { curve, mesh, phase, speed }
     this._secCurAnimItems = []; // { curve, mesh, phase, speed }
     // Shared time uniform for 360° translucent three-cell shell flow animation
-    this._shellUniforms = { uTime: { value: 0.0 } };
+    // uAgreeOn: advanced "agreement" mode (shell opacity follows real 500 hPa vertical motion)
+    this._shellUniforms = { uTime: { value: 0.0 }, uAgreeOn: { value: 0.0 } };
+    this._shellBuildSerial = 0; // bumps on every shell rebuild, so agreement values are recomputed
+    this._agreeKey = '';
+    this._omegaSmooth = null; // { id, grid } smoothed omega500 for the agreement mode
     // Projected 2D screen labels list
     this._labels = []; // { pos: Vector3, text, subtext?, style, priority }
     // Per-layer rebuild cache: { [layer]: { key, labels } }. A layer is rebuilt only when its key changes.
@@ -200,8 +207,23 @@ export class GlobeOverlays {
       Math.round(decl * 0.55), f(state.earthRotation), f(state.aquaplanet), state.cellTubeScale || 1,
     ].join('|') : 'off', () => this._rebuildThreeCells(snap, state));
 
+    // Advanced shell "agreement" mode: recompute per-vertex agreement when data or shells change
+    const agreeOn = !!(state.showCellShells && state.shellAgreement);
+    this._shellUniforms.uAgreeOn.value = agreeOn ? 1.0 : 0.0;
+    if (agreeOn) {
+      const key = `${snap.id}|${this._shellBuildSerial}`;
+      if (key !== this._agreeKey) {
+        this._updateShellAgreement(snap);
+        this._agreeKey = key;
+      }
+    }
+
     this._syncLayer('vertical', state.showVerticalFlow ? `on|${snap.id}` : 'off',
       () => this._rebuildVerticalColumns(snap, state));
+
+    // Local high/low circulation: labels differ between junior and senior wording
+    this._syncLayer('pressure', state.showPressureSystems ? `on|${snap.id}|${state.eduLevel}` : 'off',
+      () => this.pressureSystems.rebuild(snap, state, this._labels));
 
     this._syncLayer('monsoon', state.showMonsoonOverlay
       ? [f(state.aquaplanet), f(state.earthRotation), decl.toFixed(1)].join('|') : 'off',
@@ -307,6 +329,68 @@ export class GlobeOverlays {
         style,
         priority: (c.name.includes('黑潮') || c.name.includes('灣流') || c.name.includes('秘魯')) ? 1 : 3,
       });
+    }
+  }
+
+  /**
+   * Advanced shell mode: per-vertex agreement between the three-cell model and real 500 hPa vertical motion.
+   * Model direction exists only near each cell's rising branch (+1, up) and sinking branch (−1, down),
+   * weighted by a 5°-wide Gaussian in latitude; the cell interiors (horizontal flow) stay neutral (0).
+   * Real motion: omega500 smoothed over 3×3 grid points (7.5°), dead zone |ω| < 0.006 Pa/s, saturating
+   * at 0.03 Pa/s; neutral over terrain above 2500 m, where 500 hPa is close to the ground.
+   * aAgree = model × real ∈ [−1, 1]: > 0 same direction, < 0 opposite.
+   */
+  _updateShellAgreement(snap) {
+    const NLAT = 73, NLON = 144;
+    if (!this._omegaSmooth || this._omegaSmooth.id !== snap.id) {
+      const src = snap.fields.omega500;
+      const elev = snap.fields.elev;
+      const grid = new Float32Array(NLAT * NLON);
+      for (let j = 0; j < NLAT; j++) {
+        for (let i = 0; i < NLON; i++) {
+          if (elev && elev[j * NLON + i] > 2500) { grid[j * NLON + i] = 0; continue; }
+          let sum = 0, n = 0;
+          for (let dj = -1; dj <= 1; dj++) {
+            const jj = j + dj;
+            if (jj < 0 || jj >= NLAT) continue;
+            for (let di = -1; di <= 1; di++) {
+              const v = src[jj * NLON + ((i + di + NLON) % NLON)];
+              if (Number.isFinite(v)) { sum += v; n++; }
+            }
+          }
+          grid[j * NLON + i] = n ? sum / n : 0;
+        }
+      }
+      this._omegaSmooth = { id: snap.id, grid };
+    }
+    const g = this._omegaSmooth.grid;
+    const sampleOmega = (lat, lon) => {
+      const fy = Math.max(0, Math.min(NLAT - 1.0001, (90 - lat) / 2.5));
+      const fx = ((((lon % 360) + 360) % 360) / 2.5);
+      const j0 = Math.floor(fy), i0 = Math.floor(fx) % NLON, i1 = (i0 + 1) % NLON;
+      const ty = fy - j0, tx = fx - Math.floor(fx);
+      const a = g[j0 * NLON + i0] * (1 - tx) + g[j0 * NLON + i1] * tx;
+      const b = g[(j0 + 1) * NLON + i0] * (1 - tx) + g[(j0 + 1) * NLON + i1] * tx;
+      return a * (1 - ty) + b * ty;
+    };
+    const W = 5; // degrees: half-width of the branch zone
+    for (const mesh of this.shellsGroup.children) {
+      const info = mesh.userData.agree;
+      if (!info) continue;
+      const attr = mesh.geometry.getAttribute('aAgree');
+      const arr = attr.array;
+      for (let k = 0; k < arr.length; k++) {
+        const lat = info.vLat[k];
+        const dr = (lat - info.latRise) / W;
+        const ds = (lat - info.latSink) / W;
+        const model = Math.exp(-dr * dr) - Math.exp(-ds * ds); // +1 rising branch, −1 sinking branch
+        if (Math.abs(model) < 0.02) { arr[k] = 0; continue; }
+        const om = sampleOmega(lat, info.vLon[k]);
+        const mag = Math.abs(om);
+        const real = mag < 0.006 ? 0 : -Math.sign(om) * Math.min(1, (mag - 0.006) / 0.024); // + = rising
+        arr[k] = Math.max(-1, Math.min(1, model * real));
+      }
+      attr.needsUpdate = true;
     }
   }
 
@@ -497,12 +581,15 @@ export class GlobeOverlays {
         side: THREE.FrontSide,
         vertexShader: `
           attribute vec3 aColor;
+          attribute float aAgree;
           varying vec3 vColor;
+          varying float vAgree;
           varying vec2 vUv;
           varying vec3 vNormalW;
           varying vec3 vPosW;
           void main() {
             vColor = aColor;
+            vAgree = aAgree;
             vUv = uv;
             vec4 wp = modelMatrix * vec4(position, 1.0);
             vPosW = wp.xyz;
@@ -512,7 +599,9 @@ export class GlobeOverlays {
         `,
         fragmentShader: `
           uniform float uTime;
+          uniform float uAgreeOn;
           varying vec3 vColor;
+          varying float vAgree;
           varying vec2 vUv;
           varying vec3 vNormalW;
           varying vec3 vPosW;
@@ -532,19 +621,38 @@ export class GlobeOverlays {
             // Translucent glass center + vivid Fresnel outer silhouette & vertical walls
             float alpha = clamp(0.11 + fres * 0.44 + band * 0.16 + rib * 0.09, 0.08, 0.72);
             vec3 col = vColor * (0.92 + band * 0.45 + fres * 0.35) + vec3(0.12, 0.16, 0.22) * rib;
+
+            // Advanced agreement mode (off = untouched): near a rising/sinking branch, real 500 hPa
+            // vertical motion in the same direction makes the shell denser and brighter; the opposite
+            // direction fades it and tints it violet so the conflict stands out instead of vanishing.
+            if (uAgreeOn > 0.5) {
+              float agree = clamp(vAgree, 0.0, 1.0);
+              float clash = clamp(-vAgree, 0.0, 1.0);
+              // Additive alpha so the effect also shows where the shell faces the camera (glass centre),
+              // not only on the bright Fresnel rims. Conflict: rims fade, colour turns violet but stays visible.
+              alpha = alpha + 0.30 * agree;
+              alpha = alpha * (1.0 - 0.40 * clash) + 0.10 * clash;
+              alpha = min(0.9, alpha);
+              col = col * (1.0 + 0.45 * agree);
+              col = mix(col, vec3(0.62, 0.38, 1.0) * (0.95 + band * 0.35), clash); // blue-violet: distinct from the warm pinks
+            }
             gl_FragColor = vec4(col, alpha);
           }
         `,
       });
 
       const nLonSeg = 72;
-      for (const { prof, dir } of cellProfiles) {
+      this._shellBuildSerial++;
+      for (const { cell, prof, dir } of cellProfiles) {
         const nP = prof.length;
         const rows = nP + 1;
         const colsLon = nLonSeg + 1;
         const positions = new Float32Array(rows * colsLon * 3);
         const colors = new Float32Array(rows * colsLon * 3);
         const uvs = new Float32Array(rows * colsLon * 2);
+        const agree = new Float32Array(rows * colsLon); // filled by _updateShellAgreement
+        const vLat = new Float32Array(rows * colsLon);
+        const vLon = new Float32Array(rows * colsLon);
         const indices = [];
 
         for (let vi = 0; vi < rows; vi++) {
@@ -563,6 +671,8 @@ export class GlobeOverlays {
             colors[idx * 3 + 2] = p.col.b;
             uvs[idx * 2] = uFrac;
             uvs[idx * 2 + 1] = vFrac;
+            vLat[idx] = p.lat;
+            vLon[idx] = lon;
           }
         }
 
@@ -584,11 +694,14 @@ export class GlobeOverlays {
         geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
         geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        geo.setAttribute('aAgree', new THREE.BufferAttribute(agree, 1));
         geo.setIndex(indices);
         geo.computeVertexNormals();
 
         const mesh = new THREE.Mesh(geo, shellMat);
         mesh.renderOrder = 5;
+        // Kept for the agreement mode: vertex positions in lat/lon and this cell's branch latitudes
+        mesh.userData.agree = { vLat, vLon, latRise: cell.latRise, latSink: cell.latSink };
         this.shellsGroup.add(mesh);
       }
     }
@@ -1008,6 +1121,7 @@ export class GlobeOverlays {
         item.mesh.lookAt(next);
       }
     }
+    this.pressureSystems.animate(safeDt);
     this.cyclone3d.animate(safeDt);
     this.walker3d.animate(safeDt);
   }

@@ -91,6 +91,8 @@ export const defaultState = {
   // Three-cell circulation & vertical flow
   showThreeCells: false,
   showCellShells: false, // 360° full-globe translucent three-cell atmospheric shells enveloping Earth
+  shellAgreement: false, // advanced: shell opacity follows agreement with real 500 hPa vertical motion
+  showPressureSystems: false, // local high/low circulation at real SLP centres (surface wind ring + vertical columns)
   cellMeridianMode: 'quad', // 'pacWest' (150E) | 'eastAsia' (120E) | 'pacific' (180) | 'atlantic' (30W) | 'quad' | 'custom'
   cellCustomLon: 150,
   quadBaseLon: 150, // Primary meridian of the 4-meridian ring -> [150E, 120W, 30W, 60E]
@@ -183,6 +185,7 @@ class Store {
         windLevel: 1000,
         showDualWind: false,
         showVerticalFlow: false,
+        shellAgreement: false, // advanced (senior) mode only
         showCrossSection: false,
         showPrecipOverlay: false,
         showSurfaceIsobars: false,
